@@ -836,6 +836,7 @@ impl Plaivo {
             }
             None => return div().into_any_element(),
         };
+        let hug = matches!(self.dialog, Some(Dialog::Rate { .. }));
         let max_h = f32::from(window.viewport_size().height) * 0.8;
         let scroll = scroll_handle("dialog", window, cx);
         backdrop("dialog-backdrop", close)
@@ -845,7 +846,7 @@ impl Plaivo {
             .justify_center()
             .child(
                 floating("dialog")
-                    .w(px(460.))
+                    .when(!hug, |d| d.w(px(460.)))
                     .max_h(px(max_h))
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
