@@ -725,8 +725,17 @@ impl Plaivo {
                 );
                 let parts = [
                     (it.parent_index.map(|s| format!("S{s}")), season),
-                    (it.index.map(|e| format!("E{e}")), ep.clone()),
-                    (Some(it.title.clone()), ep),
+                    (
+                        Some(
+                            it.index
+                                .map(|e| format!("E{e}"))
+                                .into_iter()
+                                .chain(Some(it.title.clone()).filter(|t| !t.is_empty()))
+                                .collect::<Vec<_>>()
+                                .join(" · "),
+                        ),
+                        ep,
+                    ),
                     (it.duration.map(plex::fmt_duration), None),
                 ];
                 (
