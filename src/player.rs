@@ -383,7 +383,6 @@ impl Plaivo {
             ("audio-buffer", "0.05"),
             ("idle", "yes"),
             ("keep-open", "no"),
-            ("osc", "no"),
             ("osd-level", "0"),
             ("input-default-bindings", "no"),
             ("input-vo-keyboard", "no"),
@@ -398,13 +397,6 @@ impl Plaivo {
             ("audio-client-name", "Plaivo"),
             ("config-dir", conf_dir.as_str()),
             ("config", "yes"),
-            ("ytdl", "no"),
-            ("load-auto-profiles", "no"),
-            ("load-stats-overlay", "no"),
-            ("load-console", "no"),
-            ("load-select", "no"),
-            ("load-commands", "no"),
-            ("load-positioning", "no"),
             (
                 "gpu-context",
                 if cfg!(target_os = "macos") {
