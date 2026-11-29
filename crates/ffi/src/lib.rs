@@ -511,6 +511,7 @@ pub struct Row {
     pub title: String,
     pub resume: bool,
     pub wide: bool,
+    pub more: bool,
     pub cards: Vec<Card>,
 }
 
@@ -1156,6 +1157,7 @@ impl Plaivo {
             title: row.title.to_owned(),
             resume: true,
             wide: row.wide,
+            more: row.more,
             cards: row
                 .items
                 .iter()
@@ -1417,6 +1419,7 @@ impl Plaivo {
             title: title.into(),
             resume: false,
             wide: false,
+            more: false,
             cards,
         };
         Ok(Detail {
@@ -2241,6 +2244,7 @@ fn rows(srv: &Server, hubs: &[Hub], prefs: &CardPrefs) -> Vec<Row> {
                 title: h.title.clone(),
                 resume: h.is_continue(),
                 wide,
+                more: h.more,
                 cards: h
                     .metadata
                     .iter()

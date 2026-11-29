@@ -150,6 +150,7 @@ pub struct Hub {
     pub source: SharedString,
     pub resume: bool,
     pub wide: bool,
+    pub more: bool,
     pub items: Vec<Card>,
     pub scroll: ScrollHandle,
     pub slide: Slide,
@@ -488,6 +489,7 @@ fn hub_rows<'a>(
                 source: SharedString::default(),
                 resume,
                 wide,
+                more: h.more,
                 items,
                 scroll,
                 slide: None,
@@ -2088,6 +2090,7 @@ impl Plaivo {
                 source: SharedString::default(),
                 resume: true,
                 wide: row.wide,
+                more: row.more,
                 items: row
                     .items
                     .iter()

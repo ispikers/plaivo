@@ -421,7 +421,8 @@ fun DetailScreen(
         itemsIndexed(if (isPerson) d.rows else related?.rows.orEmpty(), key = { i, _ -> "related/$i" }) { _, row ->
             Shelf(row.title, edge) {
                 items(row.cards, key = { "${it.server}/${it.key}" }) { MediaTile(it, wide = false) { open(it) } }
-                if (row.key.isNotEmpty()) item(key = "see-all") { SeeAll(wide = false, dim = false) { openRow(row) } }
+                if (row.more && row.key.isNotEmpty())
+                    item(key = "see-all") { SeeAll(wide = false, dim = false) { openRow(row) } }
             }
         }
     }

@@ -1,4 +1,4 @@
-use crate::app::{Hub, Plaivo, Shape, ShelfKey, Slide};
+use crate::app::{Hub, Nav, Plaivo, Shape, ShelfKey, Slide};
 use crate::clock;
 use crate::ui::shell::{ease_out, progress};
 use crate::ui::theme::{self, Icon};
@@ -23,6 +23,39 @@ const HUB_GAP: f32 = 4.;
 
 pub fn arrow_y(w: f32, wide: bool, pad: f32) -> f32 {
     art_height(w, wide, pad) / 2. - 24. + pad
+}
+
+fn see_all(w: f32, wide: bool, pad: f32, nav: Nav, cx: &mut Context<Plaivo>) -> AnyElement {
+    div()
+        .id("see-all")
+        .w(px(w))
+        .h(px(card_height(w, wide, pad)))
+        .flex_none()
+        .p(px(pad))
+        .rounded(px(8.))
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::tint(0.05)))
+        .child(
+            div()
+                .w(px(w - 2. * pad))
+                .h(px(art_height(w, wide, pad)))
+                .rounded(px(8.))
+                .bg(theme::surface())
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(6.))
+                .child(icon(Icon::ChevronRight, 28., theme::text()))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("See all"),
+                ),
+        )
+        .on_click(cx.listener(move |this, _, _, cx| this.navigate(nav.clone(), true, cx)))
+        .into_any_element()
 }
 
 fn set_hover(slot: &mut Option<ShelfKey>, key: ShelfKey, on: bool) {
@@ -605,13 +638,14 @@ impl Plaivo {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, [Range<usize>; 2]) {
-        let (title, source, resume, wide, key, server) = {
+        let (title, source, resume, wide, more, key, server) = {
             let h = &self.hub_vec(lib)[i];
             (
                 h.title.clone(),
                 h.source.clone(),
                 h.resume,
                 h.wide,
+                h.more,
                 h.key.clone(),
                 h.server.clone(),
             )
@@ -644,6 +678,17 @@ impl Plaivo {
         }
         cards.push(spacer(items.len() - shown.end));
         self.hub_vec(lib)[i].items = items;
+        let nav = (!key.is_empty()).then(|| {
+            Nav::Hub(
+                server.to_string(),
+                key.to_string(),
+                title.to_string(),
+                resume,
+            )
+        });
+        if let Some(nav) = nav.clone().filter(|_| more) {
+            cards.push(see_all(w, wide, pad, nav, cx));
+        }
         let rest = [
             near.start..shown.start.clamp(near.start, near.end),
             shown.end.clamp(near.start, near.end)..near.end,
@@ -697,7 +742,7 @@ impl Plaivo {
                                                 .child(source.clone()),
                                         )
                                     })
-                                    .when(!key.is_empty(), |d| {
+                                    .when(nav.is_some(), |d| {
                                         d.child(if source.is_empty() {
                                             icon(Icon::ChevronRight, 22., theme::muted())
                                         } else {
@@ -707,19 +752,10 @@ impl Plaivo {
                                         })
                                     }),
                             )
-                            .when(!key.is_empty(), |d| {
+                            .when_some(nav, |d, nav| {
                                 d.cursor_pointer()
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.navigate(
-                                            crate::app::Nav::Hub(
-                                                server.to_string(),
-                                                key.to_string(),
-                                                title.to_string(),
-                                                resume,
-                                            ),
-                                            true,
-                                            cx,
-                                        )
+                                        this.navigate(nav.clone(), true, cx)
                                     }))
                             }),
                     ),

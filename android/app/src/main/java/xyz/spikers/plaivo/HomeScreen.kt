@@ -408,7 +408,7 @@ private fun Rails(
                                     if (row.resume) playNow(card) else play(card)
                                 }
                             }
-                            if (row.key.isNotEmpty())
+                            if (row.more && row.key.isNotEmpty())
                                 item(key = "see-all") { SeeAll(row.wide, dim = !isActive) { openRow(row) } }
                         }
                     }

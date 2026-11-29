@@ -16,6 +16,7 @@ use crate::trackers::PlayState;
 const TICKS_PER_MS: u64 = 10_000;
 const LIST_FIELDS: &str = "ChildCount,RecursiveItemCount";
 const DEFAULT_PORT: u16 = 8096;
+const ROW: usize = 20;
 
 fn ticks_to_ms(ticks: u64) -> u64 {
     ticks / TICKS_PER_MS
@@ -519,7 +520,8 @@ fn section_kind(collection_type: &str) -> Option<ItemKind> {
     }
 }
 
-fn continue_hub(resume: Vec<Item>, next_up: Vec<Item>, parent: &str) -> Hub {
+fn continue_hub(resume: Vec<Item>, next_up: Vec<Item>, parent: &str, limit: usize) -> Hub {
+    let more = resume.len() >= limit || next_up.len() >= limit;
     let shows: HashSet<String> = resume
         .iter()
         .map(|i| i.grandparent_rating_key.clone())
@@ -537,6 +539,7 @@ fn continue_hub(resume: Vec<Item>, next_up: Vec<Item>, parent: &str) -> Hub {
         id: "continueWatching".into(),
         kind: ItemKind::Mixed,
         metadata,
+        more,
     }
 }
 
@@ -581,11 +584,16 @@ fn continue_row(srv: &Server, c: &Ctx, parent: &str, limit: usize, fields: &str)
         );
         (resume, next_up.join().ok().and_then(Result::ok))
     });
-    Ok(continue_hub(resume?, next_up.unwrap_or_default(), parent))
+    Ok(continue_hub(
+        resume?,
+        next_up.unwrap_or_default(),
+        parent,
+        limit,
+    ))
 }
 
 pub fn continue_watching(srv: &Server, c: &Ctx) -> R<Hub> {
-    continue_row(srv, c, "", 20, ",ProviderIds")
+    continue_row(srv, c, "", ROW, ",ProviderIds")
 }
 
 fn latest_items(srv: &Server, c: &Ctx, parent: &str, limit: usize) -> R<Vec<Item>> {
@@ -605,6 +613,7 @@ fn latest_hub(title: String, parent: &str, kind: ItemKind, metadata: Vec<Item>) 
         key: format!("latest:{parent}"),
         id: format!("latest.{parent}"),
         kind,
+        more: metadata.len() >= ROW,
         metadata,
     }
 }
@@ -614,7 +623,7 @@ pub fn recently_added(srv: &Server, c: &Ctx, view: &Directory) -> R<Hub> {
         format!("Recently Added in {}", view.title),
         &view.key,
         view.kind,
-        latest_items(srv, c, &view.key, 20)?,
+        latest_items(srv, c, &view.key, ROW)?,
     ))
 }
 
@@ -763,27 +772,27 @@ fn paged(
 pub fn section_hubs(srv: &Server, c: &Ctx, key: &str, kind: ItemKind) -> R<Vec<Hub>> {
     let u = &srv.user_id;
     let (resume, next_up, latest) = std::thread::scope(|s| {
-        let resume = s.spawn(|| items(srv, c, &format!("/UserItems/Resume?userId={u}&ParentId={key}&Limit=20&MediaTypes=Video&Fields={LIST_FIELDS}")));
+        let resume = s.spawn(|| items(srv, c, &format!("/UserItems/Resume?userId={u}&ParentId={key}&Limit={ROW}&MediaTypes=Video&Fields={LIST_FIELDS}")));
         let next_up = s.spawn(|| {
             if kind == ItemKind::Show {
                 items(
                     srv,
                     c,
                     &format!(
-                        "/Shows/NextUp?UserId={u}&ParentId={key}&Limit=20&Fields={LIST_FIELDS}"
+                        "/Shows/NextUp?UserId={u}&ParentId={key}&Limit={ROW}&Fields={LIST_FIELDS}"
                     ),
                 )
             } else {
                 Ok(Vec::new())
             }
         });
-        let latest = latest_items(srv, c, key, 20);
+        let latest = latest_items(srv, c, key, ROW);
         let ok =
             |r: std::thread::Result<R<Vec<Item>>>| r.ok().and_then(Result::ok).unwrap_or_default();
         (ok(resume.join()), ok(next_up.join()), latest)
     });
     let latest = latest_hub("Recently Added".into(), key, kind, latest?);
-    let mut hubs = vec![continue_hub(resume, next_up, key), latest];
+    let mut hubs = vec![continue_hub(resume, next_up, key, ROW), latest];
     hubs.retain(|h| !h.metadata.is_empty());
     Ok(hubs)
 }
@@ -873,6 +882,7 @@ pub fn related(srv: &Server, c: &Ctx, key: &str) -> R<Vec<Hub>> {
             id: "similar".into(),
             kind: ItemKind::Mixed,
             metadata,
+            more: false,
         })
         .into_iter()
         .collect())
@@ -1677,8 +1687,9 @@ mod tests {
             [ItemKind::Movie, ItemKind::Episode]
         );
         let next_up = page("episodes");
-        let hub = continue_hub(resume, next_up, "");
-        assert!(hub.is_continue() && hub.is_wide());
+        assert!(continue_hub(resume.clone(), next_up.clone(), "", resume.len()).more);
+        let hub = continue_hub(resume, next_up, "", ROW);
+        assert!(hub.is_continue() && hub.is_wide() && !hub.more);
         assert_eq!(
             hub.metadata.len(),
             2,

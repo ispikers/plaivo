@@ -206,6 +206,8 @@ pub struct Hub {
     pub kind: ItemKind,
     #[serde(rename = "Metadata")]
     pub metadata: Vec<Item>,
+    #[serde(deserialize_with = "flex_bool")]
+    pub more: bool,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -1095,6 +1097,7 @@ pub fn merge_continue<'a>(lists: &[(&'a str, &'a [Item])]) -> Vec<(&'a str, &'a 
 pub struct ContinueRow<'a> {
     pub title: &'a str,
     pub key: &'a str,
+    pub more: bool,
     pub wide: bool,
     pub items: Vec<(&'a str, &'a Item)>,
 }
@@ -1114,10 +1117,11 @@ pub fn continue_row<'a>(
         return None;
     }
     let hub = Some(home).filter(|h| !h.id.is_empty());
-    let local = items.iter().all(|&(id, _)| id == home_id);
+    let local = hub.filter(|_| items.iter().all(|&(id, _)| id == home_id));
     Some(ContinueRow {
         title: hub.map_or("Continue Watching", |h| h.title.as_str()),
-        key: hub.filter(|_| local).map_or("", |h| h.key.as_str()),
+        key: local.map_or("", |h| h.key.as_str()),
+        more: local.is_some_and(|h| h.more),
         wide: hub.is_none_or(|h| prefs.wide_hub(h)),
         items,
     })
@@ -1723,6 +1727,7 @@ impl Server {
             if movies { 1 } else { 2 },
             section.key
         );
+        let (metadata, total) = self.paged(c, &key, 0, 20)?;
         Ok(Hub {
             title: format!("Recently Added in {}", section.title),
             id: format!("recentlyAdded.{}", section.key),
@@ -1731,7 +1736,8 @@ impl Server {
             } else {
                 ItemKind::Mixed
             },
-            metadata: self.paged(c, &key, 0, 20)?.0,
+            more: total > metadata.len(),
+            metadata,
             key,
         })
     }
@@ -2918,15 +2924,16 @@ mod tests {
             title: "Keep Watching".into(),
             kind: ItemKind::Movie,
             metadata: vec![movie("1", "Arrival", 2016, &[], 100)],
+            more: true,
         };
         let remote = [movie("9", "Heat", 1995, &[], 200)];
         let row = continue_row("h", &home, [("h", &[][..])], &prefs).unwrap();
         assert_eq!(
-            (row.title, row.key, row.wide),
-            ("Keep Watching", "/hubs/continue", true)
+            (row.title, row.key, row.more, row.wide),
+            ("Keep Watching", "/hubs/continue", true, true)
         );
         let row = continue_row("h", &home, [("r", &remote[..])], &prefs).unwrap();
-        assert_eq!(row.key, "");
+        assert_eq!((row.key, row.more), ("", false));
         assert_eq!(
             row.items
                 .iter()
@@ -2982,6 +2989,15 @@ mod tests {
             ]
         );
         assert_eq!(serde_json::to_string(&kinds[2]).unwrap(), "3");
+    }
+
+    #[test]
+    fn hub_more_reads_bools_and_defaults_off() {
+        let more = |json: &str| serde_json::from_str::<Hub>(json).unwrap().more;
+        assert!(more(r#"{"more":true}"#));
+        assert!(more(r#"{"more":1}"#));
+        assert!(!more(r#"{"more":false}"#));
+        assert!(!more("{}"));
     }
 
     #[test]
