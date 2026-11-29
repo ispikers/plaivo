@@ -48,7 +48,7 @@ meson install -C libplacebo/build
 meson setup mpv/build mpv --prefix="$prefix" --buildtype=release \
   -Dgpl=false -Dlibmpv=true -Dcplayer=false -Dtests=false \
   -Dlua=disabled -Djavascript=disabled -Dlibarchive=disabled -Dlibbluray=disabled -Ddvdnav=disabled \
-  -Dcdda=disabled -Dmanpage-build=disabled -Djpeg=disabled -Duchardet=enabled -Dlcms2=enabled "${mpv_os[@]}"
+  -Dcdda=disabled -Dlibcurl=disabled -Dmanpage-build=disabled -Djpeg=disabled -Duchardet=enabled -Dlcms2=enabled "${mpv_os[@]}"
 meson install -C mpv/build
 
 case "$(uname -s)" in

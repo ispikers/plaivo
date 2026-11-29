@@ -393,6 +393,7 @@ impl Plaivo {
             ("cache-secs", "60"),
             ("demuxer-max-bytes", "150MiB"),
             ("demuxer-max-back-bytes", "32MiB"),
+            ("stream-lavf-o", "reconnect_delay_max=120"),
             ("user-agent", "Plaivo"),
             ("audio-client-name", "Plaivo"),
             ("config-dir", conf_dir.as_str()),
