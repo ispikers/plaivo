@@ -14,7 +14,7 @@ case "$(uname -s)" in
   MINGW*)
     ffmpeg_os=(--enable-d3d11va --enable-dxva2 --enable-schannel)
     placebo_os=(-Dd3d11=enabled)
-    mpv_os=(-Dd3d11=enabled -Dd3d-hwaccel=enabled -Dshaderc=enabled -Dspirv-cross=enabled -Dvulkan=enabled -Dwin32-smtc=disabled)
+    mpv_os=(-Dd3d11=enabled -Dd3d-hwaccel=enabled -Dshaderc=enabled -Dspirv-cross=enabled -Dvulkan=enabled -Dgl=disabled -Dwin32-smtc=disabled)
     ;;
   Darwin)
     ffmpeg_os=(--enable-videotoolbox --enable-audiotoolbox --enable-securetransport --enable-iconv)
