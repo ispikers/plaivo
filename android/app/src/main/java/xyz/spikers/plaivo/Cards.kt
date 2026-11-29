@@ -22,7 +22,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +49,7 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import uniffi.plaivo_ffi.Card as MediaCard
+import uniffi.plaivo_ffi.ItemKind
 
 private val cardShape = RoundedCornerShape(8.dp)
 
@@ -116,13 +120,26 @@ fun MediaTile(
     }
 }
 
+private fun kindGlyph(kind: ItemKind) =
+    when (kind) {
+        ItemKind.SHOW,
+        ItemKind.SEASON,
+        ItemKind.EPISODE -> Glyph.Tv
+        ItemKind.PERSON -> Glyph.Person
+        else -> Glyph.Movie
+    }
+
 @Composable
 private fun TileArt(card: MediaCard, dim: Boolean) {
     Box(Modifier.fillMaxSize()) {
+        var failed by remember(card.image) { mutableStateOf(false) }
+        if (card.image == null || failed)
+            GlyphIcon(kindGlyph(card.kind), 40.dp, Palette.text.copy(alpha = 0.25f), Modifier.align(Alignment.Center))
         AsyncImage(
             model = card.image,
             contentDescription = card.title,
             contentScale = ContentScale.Crop,
+            onError = { failed = true },
             modifier = Modifier.fillMaxSize(),
         )
         if (dim) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))

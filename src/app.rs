@@ -1012,6 +1012,10 @@ impl Plaivo {
         }
     }
 
+    pub fn last_image_failed(&self) -> bool {
+        self.failed.contains(&self.image_key)
+    }
+
     pub fn image(&mut self, thumb: &Option<Thumb>, shape: Shape) -> Option<Arc<RenderImage>> {
         let t = thumb.as_ref()?;
         let size = self.size_for(shape);

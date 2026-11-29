@@ -8,6 +8,7 @@ use gpui::{
     Stateful, Svg, UniformListScrollHandle, Window, canvas, div, fill, img, point, prelude::*, px,
     rgb, size, svg,
 };
+use plaivo_core::plex::ItemKind;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -19,6 +20,18 @@ pub trait NoContextMenu: InteractiveElement + Sized {
 }
 
 impl<T: InteractiveElement> NoContextMenu for T {}
+
+fn kind_icon(kind: ItemKind) -> Icon {
+    match kind {
+        ItemKind::Show | ItemKind::Season | ItemKind::Episode => Icon::Tv,
+        ItemKind::Person => Icon::Person,
+        ItemKind::Movie
+        | ItemKind::Clip
+        | ItemKind::Mixed
+        | ItemKind::Collection
+        | ItemKind::Other => Icon::Movie,
+    }
+}
 
 pub fn icon(i: Icon, size: f32, color: impl Into<Hsla>) -> Svg {
     svg()
@@ -707,6 +720,8 @@ impl Plaivo {
         let check = card.watched && self.settings.watched_indicators;
         let image = self.picture(&card.thumb, if wide { Shape::Wide } else { Shape::Poster });
         let placeholder = card.key.is_empty();
+        let no_art =
+            image.is_none() && !placeholder && (card.thumb.is_none() || self.last_image_failed());
         let art = div()
             .relative()
             .w(px(art_w))
@@ -716,6 +731,13 @@ impl Plaivo {
             .bg(theme::surface())
             .when_some(image, |d, im| {
                 d.child(im.size_full().rounded(px(8.)).object_fit(ObjectFit::Cover))
+            })
+            .when(no_art, |d| {
+                d.flex().items_center().justify_center().child(icon(
+                    kind_icon(card.kind),
+                    art_w.min(art_h) * 0.3,
+                    theme::tint(0.25),
+                ))
             })
             .when(card.progress > 0. && !card.watched, |d| {
                 d.child(
