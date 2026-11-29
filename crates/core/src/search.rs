@@ -1,5 +1,16 @@
+use crate::detail::NOT_IN_LIBRARY;
+use crate::join;
 use crate::plex::{DISCOVER_ID, Item, ItemKind};
 use std::collections::HashSet;
+
+pub fn result_subtitle(subtitle: &str, server_id: &str, server_name: &str) -> String {
+    let origin = if server_id == DISCOVER_ID {
+        NOT_IN_LIBRARY.to_owned()
+    } else {
+        format!("From {server_name}")
+    };
+    join(&[subtitle.to_owned(), origin])
+}
 
 pub fn query(q: &str) -> Option<&str> {
     let q = q.trim();
@@ -177,6 +188,16 @@ mod tests {
     fn word_prefix_beats_substring() {
         assert!(title_rank("The Dexter Files", "dex") < title_rank("Index", "dex"));
         assert_eq!(title_rank("Dexter", "DEXTER"), 0);
+    }
+
+    #[test]
+    fn results_name_their_server() {
+        assert_eq!(result_subtitle("2026", "p1", "Home"), "2026 · From Home");
+        assert_eq!(
+            result_subtitle("2009", DISCOVER_ID, "Discover"),
+            "2009 · Not in your library"
+        );
+        assert_eq!(result_subtitle("", "p1", "Home"), "From Home");
     }
 
     #[test]

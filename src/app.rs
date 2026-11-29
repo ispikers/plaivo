@@ -2462,11 +2462,14 @@ impl Plaivo {
                         .iter()
                         .map(|(server, it)| {
                             let mut c = card_for(it, false, server, &prefs);
-                            if server == DISCOVER_ID {
-                                c.subtitle =
-                                    join(&[c.subtitle.to_string(), "Not in your library".into()])
-                                        .into();
-                            }
+                            let name = this
+                                .servers
+                                .iter()
+                                .find(|s| &s.id == server)
+                                .map_or("", |s| s.name.as_str());
+                            c.subtitle =
+                                plaivo_core::search::result_subtitle(&c.subtitle, server, name)
+                                    .into();
                             c
                         })
                         .collect();

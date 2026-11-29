@@ -1633,7 +1633,9 @@ impl Plaivo {
             .into_iter()
             .filter_map(|(id, it)| {
                 let srv = servers.iter().find(|s| s.id == id)?;
-                Some(card(srv, &it, false, &prefs))
+                let mut c = card(srv, &it, false, &prefs);
+                c.subtitle = plaivo_core::search::result_subtitle(&c.subtitle, &srv.id, &srv.name);
+                Some(c)
             })
             .collect()
     }
