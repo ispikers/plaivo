@@ -14,14 +14,12 @@ use crate::ui::widgets::{
 };
 use gpui::{
     Action, AnyElement, Context, ElementId, FontWeight, Hsla, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ObjectFit, PathBuilder, ScrollDelta, ScrollEvent, ScrollHandle,
-    SharedString, Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px,
-    rgb, uniform_list,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, ScrollDelta, ScrollEvent, ScrollHandle, SharedString,
+    TimedTransformation, Transformation, Window, div, linear_color_stop, linear_gradient,
+    prelude::*, px, rgb, uniform_list,
 };
 use std::borrow::Cow;
-use std::cell::Cell;
-use std::f32::consts::TAU;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 enum Countdown {
     UpNext {
@@ -35,7 +33,7 @@ const QUEUE_ROW: f32 = 75.;
 const SEEK_PREVIEW: Duration = Duration::from_millis(500);
 const BOOST_HOLD: Duration = Duration::from_millis(300);
 const WHEEL_PX_PER_NOTCH: f32 = 50.;
-const SPIN_PERIOD_MS: u128 = 900;
+const SPIN_PERIOD: Duration = Duration::from_millis(900);
 
 fn control(
     id: impl Into<ElementId>,
@@ -106,49 +104,11 @@ fn fmt_speed(s: f64) -> String {
     }
 }
 
-const SPIN_FRAME: Duration = Duration::from_micros(16_667);
-
-thread_local! {
-    static SPIN_SCHEDULED: Cell<bool> = const { Cell::new(false) };
-}
-
 pub fn spinner(size: f32, color: Hsla) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, cx| {
-            const SEGMENTS: usize = 40;
-            let turn = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0., |d| {
-                    (d.as_millis() % SPIN_PERIOD_MS) as f32 / SPIN_PERIOD_MS as f32
-                });
-            let start = turn * TAU;
-            let center = bounds.center();
-            let r = size / 2. - 3.;
-            let points: Vec<_> = (0..=SEGMENTS)
-                .map(|i| {
-                    let a = start + i as f32 / SEGMENTS as f32 * TAU * 0.75;
-                    point(center.x + px(r * a.cos()), center.y + px(r * a.sin()))
-                })
-                .collect();
-            let mut path = PathBuilder::stroke(px(4.));
-            path.add_polygon(&points, false);
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
-            // 60 fps instead of every display frame: each frame re-renders the whole window.
-            if !SPIN_SCHEDULED.replace(true) {
-                let view = window.current_view();
-                cx.spawn(async move |cx| {
-                    cx.background_executor().timer(SPIN_FRAME).await;
-                    SPIN_SCHEDULED.set(false);
-                    cx.update(|cx| cx.notify(view));
-                })
-                .detach();
-            }
-        },
-    )
-    .size(px(size))
+    icon(Icon::Spinner, size, color).with_timed_transformation(TimedTransformation::rotation(
+        SPIN_PERIOD,
+        Transformation::default(),
+    ))
 }
 
 fn scale_icon(s: Scale) -> Icon {
