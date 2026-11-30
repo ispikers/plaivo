@@ -3654,7 +3654,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "plaivo"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -3683,7 +3683,7 @@ dependencies = [
 
 [[package]]
 name = "plaivo-core"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "flate2",
  "libc",
@@ -3696,7 +3696,7 @@ dependencies = [
 
 [[package]]
 name = "plaivo-ffi"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "flate2",
  "log",
@@ -5399,7 +5399,7 @@ dependencies = [
 
 [[package]]
 name = "uniffi-bindgen"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "uniffi",
 ]
@@ -6582,7 +6582,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "anyhow",
  "sha2 0.10.9",
