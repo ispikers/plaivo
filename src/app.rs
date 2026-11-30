@@ -743,7 +743,8 @@ impl Plaivo {
                 }
             }
         };
-        cx.observe_window_bounds(window, update_placement.clone()).detach();
+        cx.observe_window_bounds(window, update_placement.clone())
+            .detach();
         // A move across monitors reports bounds before GPUI updates the window's display.
         cx.observe_window_display(window, update_placement).detach();
         cx.on_app_quit(move |this, _| {
