@@ -811,7 +811,7 @@ dependencies = [
 [[package]]
 name = "collections"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "gpui_util",
  "indexmap",
@@ -1123,7 +1123,7 @@ dependencies = [
 [[package]]
 name = "derive_refineable"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1794,7 +1794,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.2.2"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -1860,7 +1860,7 @@ dependencies = [
 [[package]]
 name = "gpui_apple"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "anyhow",
  "async-task",
@@ -1899,7 +1899,7 @@ dependencies = [
 [[package]]
 name = "gpui_ios"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -1920,7 +1920,7 @@ dependencies = [
 [[package]]
 name = "gpui_linux"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -1947,7 +1947,7 @@ dependencies = [
 [[package]]
 name = "gpui_macos"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -1987,7 +1987,7 @@ dependencies = [
 [[package]]
 name = "gpui_macros"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -1998,7 +1998,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -2013,7 +2013,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "schemars",
  "serde",
@@ -2023,7 +2023,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "anyhow",
  "log",
@@ -2033,7 +2033,7 @@ dependencies = [
 [[package]]
 name = "gpui_web"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2062,7 +2062,7 @@ dependencies = [
 [[package]]
 name = "gpui_wgpu"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2088,7 +2088,7 @@ dependencies = [
 [[package]]
 name = "gpui_windows"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -2255,7 +2255,7 @@ dependencies = [
 [[package]]
 name = "http_client"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2934,7 +2934,7 @@ dependencies = [
 [[package]]
 name = "naga"
 version = "30.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d80dc0009b2ef6767635140cacf90a007"
+source = "git+https://github.com/gfx-rs/wgpu?rev=40f4aac8ab1a6c7830f869a4eefd643322a897d5#40f4aac8ab1a6c7830f869a4eefd643322a897d5"
 dependencies = [
  "arrayvec",
  "bit-set",
@@ -2959,7 +2959,7 @@ dependencies = [
 [[package]]
 name = "naga-types"
 version = "30.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d80dc0009b2ef6767635140cacf90a007"
+source = "git+https://github.com/gfx-rs/wgpu?rev=40f4aac8ab1a6c7830f869a4eefd643322a897d5#40f4aac8ab1a6c7830f869a4eefd643322a897d5"
 dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
@@ -4167,7 +4167,7 @@ dependencies = [
 [[package]]
 name = "refineable"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "derive_refineable",
 ]
@@ -4410,7 +4410,7 @@ dependencies = [
 [[package]]
 name = "scheduler"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "async-task",
  "backtrace",
@@ -4885,7 +4885,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "sum_tree"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "heapless",
  "rayon",
@@ -5885,7 +5885,7 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 [[package]]
 name = "wgpu"
 version = "30.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d80dc0009b2ef6767635140cacf90a007"
+source = "git+https://github.com/gfx-rs/wgpu?rev=40f4aac8ab1a6c7830f869a4eefd643322a897d5#40f4aac8ab1a6c7830f869a4eefd643322a897d5"
 dependencies = [
  "arrayvec",
  "bitflags",
@@ -5913,7 +5913,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core"
 version = "30.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d80dc0009b2ef6767635140cacf90a007"
+source = "git+https://github.com/gfx-rs/wgpu?rev=40f4aac8ab1a6c7830f869a4eefd643322a897d5#40f4aac8ab1a6c7830f869a4eefd643322a897d5"
 dependencies = [
  "arrayvec",
  "bit-set",
@@ -5948,7 +5948,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core-deps-apple"
 version = "30.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d80dc0009b2ef6767635140cacf90a007"
+source = "git+https://github.com/gfx-rs/wgpu?rev=40f4aac8ab1a6c7830f869a4eefd643322a897d5#40f4aac8ab1a6c7830f869a4eefd643322a897d5"
 dependencies = [
  "wgpu-hal",
 ]
@@ -5956,7 +5956,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core-deps-emscripten"
 version = "30.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d80dc0009b2ef6767635140cacf90a007"
+source = "git+https://github.com/gfx-rs/wgpu?rev=40f4aac8ab1a6c7830f869a4eefd643322a897d5#40f4aac8ab1a6c7830f869a4eefd643322a897d5"
 dependencies = [
  "wgpu-hal",
 ]
@@ -5964,7 +5964,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core-deps-linux-android-bsd"
 version = "30.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d80dc0009b2ef6767635140cacf90a007"
+source = "git+https://github.com/gfx-rs/wgpu?rev=40f4aac8ab1a6c7830f869a4eefd643322a897d5#40f4aac8ab1a6c7830f869a4eefd643322a897d5"
 dependencies = [
  "wgpu-hal",
 ]
@@ -5972,7 +5972,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core-deps-wasm"
 version = "30.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d80dc0009b2ef6767635140cacf90a007"
+source = "git+https://github.com/gfx-rs/wgpu?rev=40f4aac8ab1a6c7830f869a4eefd643322a897d5#40f4aac8ab1a6c7830f869a4eefd643322a897d5"
 dependencies = [
  "wgpu-hal",
 ]
@@ -5980,7 +5980,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core-deps-windows"
 version = "30.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d80dc0009b2ef6767635140cacf90a007"
+source = "git+https://github.com/gfx-rs/wgpu?rev=40f4aac8ab1a6c7830f869a4eefd643322a897d5#40f4aac8ab1a6c7830f869a4eefd643322a897d5"
 dependencies = [
  "wgpu-hal",
 ]
@@ -5988,7 +5988,7 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d80dc0009b2ef6767635140cacf90a007"
+source = "git+https://github.com/gfx-rs/wgpu?rev=40f4aac8ab1a6c7830f869a4eefd643322a897d5#40f4aac8ab1a6c7830f869a4eefd643322a897d5"
 dependencies = [
  "android_system_properties",
  "arrayvec",
@@ -6040,7 +6040,7 @@ dependencies = [
 [[package]]
 name = "wgpu-naga-bridge"
 version = "30.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d80dc0009b2ef6767635140cacf90a007"
+source = "git+https://github.com/gfx-rs/wgpu?rev=40f4aac8ab1a6c7830f869a4eefd643322a897d5#40f4aac8ab1a6c7830f869a4eefd643322a897d5"
 dependencies = [
  "naga",
  "wgpu-types",
@@ -6049,7 +6049,7 @@ dependencies = [
 [[package]]
 name = "wgpu-sync"
 version = "30.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d80dc0009b2ef6767635140cacf90a007"
+source = "git+https://github.com/gfx-rs/wgpu?rev=40f4aac8ab1a6c7830f869a4eefd643322a897d5#40f4aac8ab1a6c7830f869a4eefd643322a897d5"
 dependencies = [
  "cfg-if",
  "lock_api",
@@ -6062,7 +6062,7 @@ dependencies = [
 [[package]]
 name = "wgpu-types"
 version = "30.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d80dc0009b2ef6767635140cacf90a007"
+source = "git+https://github.com/gfx-rs/wgpu?rev=40f4aac8ab1a6c7830f869a4eefd643322a897d5#40f4aac8ab1a6c7830f869a4eefd643322a897d5"
 dependencies = [
  "bitflags",
  "bytemuck",
@@ -6887,7 +6887,7 @@ dependencies = [
 [[package]]
 name = "ztracing"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 dependencies = [
  "tracing",
  "ztracing_macro",
@@ -6896,7 +6896,7 @@ dependencies = [
 [[package]]
 name = "ztracing_macro"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=28d202241ec1d92723e8b4cfcd0fd2181d39102c#28d202241ec1d92723e8b4cfcd0fd2181d39102c"
+source = "git+https://github.com/zed-industries/zed?rev=71e5fb390a0623304939d67a59a8ba4ed39d801e#71e5fb390a0623304939d67a59a8ba4ed39d801e"
 
 [[package]]
 name = "zune-core"
