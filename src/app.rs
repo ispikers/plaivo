@@ -735,15 +735,17 @@ impl Plaivo {
         });
         // Saved once at quit, not on every resize step.
         let placement = Rc::new(RefCell::new(crate::placement::current(window, cx)));
-        cx.observe_window_bounds(window, {
+        let update_placement = {
             let placement = placement.clone();
-            move |_, window, cx| {
+            move |_: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 if let Some(p) = crate::placement::current(window, cx) {
                     *placement.borrow_mut() = Some(p);
                 }
             }
-        })
-        .detach();
+        };
+        cx.observe_window_bounds(window, update_placement.clone()).detach();
+        // A move across monitors reports bounds before GPUI updates the window's display.
+        cx.observe_window_display(window, update_placement).detach();
         cx.on_app_quit(move |this, _| {
             this.report_stopped_blocking();
             this.watch.shutdown();
