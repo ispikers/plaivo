@@ -664,20 +664,12 @@ impl Plaivo {
         });
         let mut style = window.text_style();
         style.font_family = theme::FONT.into();
-        // line_clamp applies per paragraph, so join them to clamp the whole text.
-        let joined: SharedString = summary
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ")
-            .into();
         let long = window
             .text_system()
             .shape_text(
-                joined.clone(),
+                summary.clone(),
                 px(16.),
-                &[style.to_run(joined.len())],
+                &[style.to_run(summary.len())],
                 Some(px((cw - 48.).min(1100.))),
                 None,
             )
@@ -689,7 +681,6 @@ impl Plaivo {
                     > SUMMARY_LINES
             });
         let expanded = self.summary_expanded;
-        let summary = if long && !expanded { joined } else { summary };
         let body = div()
             .px(px(24.))
             .pb(px(32.))
@@ -703,7 +694,9 @@ impl Plaivo {
                             .text_size(px(16.))
                             .line_height(px(25.))
                             .max_w(px(1100.))
-                            .when(long && !expanded, |d| d.line_clamp(SUMMARY_LINES))
+                            .when(long && !expanded, |d| {
+                                d.line_clamp(SUMMARY_LINES).text_ellipsis()
+                            })
                             .child(summary),
                     )
                     .when(long, |d| {
