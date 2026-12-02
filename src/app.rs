@@ -1954,13 +1954,8 @@ impl Plaivo {
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
-        if self.nav.len() > 1
-            && let Some(current) = self.nav.pop()
-        {
+        if let Some(current) = self.close_page(cx) {
             self.forward.push(current);
-        }
-        if let Some(nav) = self.nav.last().cloned() {
-            self.navigate(nav, false, cx);
         }
     }
 
@@ -1971,9 +1966,16 @@ impl Plaivo {
         }
     }
 
-    pub fn close_page(&mut self, cx: &mut Context<Self>) {
-        self.back(cx);
-        self.forward.clear();
+    pub fn close_page(&mut self, cx: &mut Context<Self>) -> Option<Nav> {
+        let current = if self.nav.len() > 1 {
+            self.nav.pop()
+        } else {
+            None
+        };
+        if let Some(nav) = self.nav.last().cloned() {
+            self.navigate(nav, false, cx);
+        }
+        current
     }
 
     pub fn go_root(&mut self, nav: Nav, cx: &mut Context<Self>) {
