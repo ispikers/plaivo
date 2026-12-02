@@ -249,10 +249,9 @@ impl Plaivo {
         self.add_server.leave(cx);
         self.servers_changed(cx);
         if self.nav.len() > 1 {
-            self.back(cx);
+            self.close_page(cx);
         } else {
-            self.nav = vec![Nav::Home];
-            self.navigate(Nav::Home, false, cx);
+            self.go_root(Nav::Home, cx);
         }
         self.toast(format!("Added {name}"), cx);
     }

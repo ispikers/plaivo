@@ -2,7 +2,7 @@ use crate::menu::{Hide, HideOthers, Minimize, OpenSettings, Quit, ToggleFullScre
 use crate::ui::input::{self, *};
 use gpui::{App, KeyBinding, actions};
 
-actions!(plaivo, [Cancel]);
+actions!(plaivo, [Cancel, GoBack, GoForward]);
 
 actions!(
     player,
@@ -87,6 +87,8 @@ fn defaults() -> Vec<KeyBinding> {
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
             KeyBinding::new("cmd-m", Minimize, None),
+            KeyBinding::new("cmd-[", GoBack, None),
+            KeyBinding::new("cmd-]", GoForward, None),
             KeyBinding::new("cmd-left", Home, text),
             KeyBinding::new("cmd-right", End, text),
             KeyBinding::new("cmd-shift-left", SelectHome, text),
@@ -101,6 +103,8 @@ fn defaults() -> Vec<KeyBinding> {
         ]);
     } else {
         keys.extend([
+            KeyBinding::new("alt-left", GoBack, None),
+            KeyBinding::new("alt-right", GoForward, None),
             KeyBinding::new("ctrl-y", Redo, text),
             KeyBinding::new("ctrl-left", WordLeft, text),
             KeyBinding::new("ctrl-right", WordRight, text),

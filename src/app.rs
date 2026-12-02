@@ -39,6 +39,7 @@ pub const IMAGE_FADE: Duration = Duration::from_millis(300);
 const FIRST_ROW_IMAGES: usize = 6;
 const TOAST_FOR: Duration = Duration::from_secs(5);
 const LOCAL_IMAGE: &str = "#local";
+const HISTORY: usize = 25;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -317,6 +318,7 @@ pub struct Plaivo {
     pub sections: Vec<SectionInfo>,
     pub page: Page,
     pub nav: Vec<Nav>,
+    pub forward: Vec<Nav>,
     pub settings_page: Option<Category>,
     pub license: Option<usize>,
     pub add_server: AddServer,
@@ -640,6 +642,7 @@ impl Plaivo {
             sections: Vec::new(),
             page: Page::Auth,
             nav: Vec::new(),
+            forward: Vec::new(),
             settings_page: None,
             license: None,
             add_server,
@@ -1164,6 +1167,7 @@ impl Plaivo {
             ..Default::default()
         });
         self.nav = vec![Nav::Home];
+        self.forward.clear();
         self.page = Page::Splash;
         for srv in jellyfin {
             let c = self.client.clone();
@@ -1253,8 +1257,7 @@ impl Plaivo {
             return;
         }
         if self.servers.is_empty() {
-            self.nav = vec![Nav::Servers];
-            self.navigate(Nav::Servers, false, cx);
+            self.go_root(Nav::Servers, cx);
         } else if (self.home_error.is_some() || self.servers_error.is_some())
             && self.has_downloads()
         {
@@ -1345,6 +1348,7 @@ impl Plaivo {
         self.servers.clear();
         self.sections.clear();
         self.nav.clear();
+        self.forward.clear();
         self.hero.clear();
         self.hubs.clear();
         self.suggestions.clear();
@@ -1361,8 +1365,7 @@ impl Plaivo {
         }
         self.servers_changed(cx);
         if self.page != Page::Auth {
-            self.nav = vec![Nav::Home];
-            self.navigate(Nav::Home, false, cx);
+            self.go_root(Nav::Home, cx);
         }
     }
 
@@ -1395,7 +1398,7 @@ impl Plaivo {
             Page::Detail => !known.contains(&self.detail_id.0),
             _ => false,
         };
-        self.nav.retain(|n| match n {
+        let keep = |n: &Nav| match n {
             Nav::Library(server, _)
             | Nav::Collection(server, _, _)
             | Nav::Person(server, _, _)
@@ -1411,7 +1414,9 @@ impl Plaivo {
             | Nav::AddServer
             | Nav::Downloads(_)
             | Nav::Watch => true,
-        });
+        };
+        self.nav.retain(keep);
+        self.forward.retain(keep);
         self.library_cache.retain(|l| known.contains(&l.key.server));
         if self
             .library
@@ -1437,6 +1442,7 @@ impl Plaivo {
         }
         if self.servers.is_empty() && self.account.token.is_none() {
             self.nav.clear();
+            self.forward.clear();
             self.page = Page::Auth;
         } else if stale_page {
             if self.nav.is_empty() {
@@ -1682,8 +1688,7 @@ impl Plaivo {
         self.home_ready = false;
         self.load_home(cx);
         if self.page == Page::Servers {
-            self.nav = vec![Nav::Home];
-            self.navigate(Nav::Home, false, cx);
+            self.go_root(Nav::Home, cx);
         }
         cx.notify();
     }
@@ -1790,6 +1795,10 @@ impl Plaivo {
     pub fn navigate(&mut self, nav: Nav, push: bool, cx: &mut Context<Self>) {
         log::debug!("navigate {nav:?}");
         if push && self.nav.last() != Some(&nav) {
+            self.forward.clear();
+            if self.nav.len() == HISTORY {
+                self.nav.remove(0);
+            }
             self.nav.push(nav.clone());
         }
         self.sort_open = false;
@@ -1945,12 +1954,32 @@ impl Plaivo {
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
-        if self.nav.len() > 1 {
-            self.nav.pop();
+        if self.nav.len() > 1
+            && let Some(current) = self.nav.pop()
+        {
+            self.forward.push(current);
         }
         if let Some(nav) = self.nav.last().cloned() {
             self.navigate(nav, false, cx);
         }
+    }
+
+    pub fn forward(&mut self, cx: &mut Context<Self>) {
+        if let Some(nav) = self.forward.pop() {
+            self.nav.push(nav.clone());
+            self.navigate(nav, false, cx);
+        }
+    }
+
+    pub fn close_page(&mut self, cx: &mut Context<Self>) {
+        self.back(cx);
+        self.forward.clear();
+    }
+
+    pub fn go_root(&mut self, nav: Nav, cx: &mut Context<Self>) {
+        self.nav = vec![nav.clone()];
+        self.forward.clear();
+        self.navigate(nav, false, cx);
     }
 
     pub fn open(&mut self, card: &Card, cx: &mut Context<Self>) {

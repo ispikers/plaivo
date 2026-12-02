@@ -381,7 +381,7 @@ impl Plaivo {
                     this.with_downloads(cx, move |d| {
                         keys.iter().for_each(|k| d.remove(&server, k))
                     });
-                    this.back(cx);
+                    this.close_page(cx);
                 })
                 .ok();
             }

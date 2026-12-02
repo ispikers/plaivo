@@ -114,6 +114,8 @@ impl Render for Root {
             .on_key_down(cx.listener(Self::on_app(Plaivo::on_key)))
             .on_key_up(cx.listener(Self::on_app(Plaivo::on_key_up)))
             .on_action(cx.listener(Self::on_app(Plaivo::cancel)))
+            .on_action(cx.listener(Self::on_app(Plaivo::go_back)))
+            .on_action(cx.listener(Self::on_app(Plaivo::go_forward)))
             .when(page == Page::Player, |d| {
                 use keymap::*;
                 d.on_action(
@@ -188,7 +190,7 @@ impl Render for Root {
             .child(
                 canvas(
                     |_, _, _| {},
-                    |_, _, window, _| window.on_mouse_event(mouse_back),
+                    |_, _, window, _| window.on_mouse_event(mouse_nav),
                 )
                 .absolute(),
             )
@@ -196,11 +198,18 @@ impl Render for Root {
 }
 
 // Registered on the window rather than an element so it fires over occluding bars, panels and menus.
-fn mouse_back(ev: &MouseDownEvent, phase: DispatchPhase, window: &mut Window, cx: &mut App) {
-    if phase == DispatchPhase::Bubble
-        && ev.button == MouseButton::Navigate(NavigationDirection::Back)
-    {
-        window.dispatch_action(keymap::Cancel.boxed_clone(), cx);
+fn mouse_nav(ev: &MouseDownEvent, phase: DispatchPhase, window: &mut Window, cx: &mut App) {
+    if phase != DispatchPhase::Bubble {
+        return;
+    }
+    match ev.button {
+        MouseButton::Navigate(NavigationDirection::Back) => {
+            window.dispatch_action(keymap::GoBack.boxed_clone(), cx)
+        }
+        MouseButton::Navigate(NavigationDirection::Forward) => {
+            window.dispatch_action(keymap::GoForward.boxed_clone(), cx)
+        }
+        _ => {}
     }
 }
 
@@ -251,10 +260,13 @@ impl Plaivo {
         }
     }
 
+    fn in_chrome(&self) -> bool {
+        !matches!(self.page, Page::Splash | Page::Auth | Page::Player)
+            && !self.add_server_standalone()
+    }
+
     fn mini_shown(&self) -> bool {
-        let chrome = !matches!(self.page, Page::Splash | Page::Auth | Page::Player)
-            && !self.add_server_standalone();
-        chrome && self.player.mini && self.playing()
+        self.in_chrome() && self.player.mini && self.playing()
     }
 
     fn sub_page(&self) -> bool {
@@ -303,6 +315,24 @@ impl Plaivo {
             _ => return,
         }
         cx.notify();
+    }
+
+    fn go_back(&mut self, _: &keymap::GoBack, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page == Page::Player {
+            self.cancel(&keymap::Cancel, window, cx);
+        } else if self.close_overlays() {
+            cx.notify();
+        } else if self.in_chrome() && self.nav.len() > 1 {
+            self.back(cx);
+        }
+    }
+
+    fn go_forward(&mut self, _: &keymap::GoForward, _: &mut Window, cx: &mut Context<Self>) {
+        if self.close_overlays() {
+            cx.notify();
+        } else if self.in_chrome() {
+            self.forward(cx);
+        }
     }
 
     // Space stays a raw key: tap pauses on release and hold boosts, which a binding can't express.

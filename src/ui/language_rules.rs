@@ -180,7 +180,7 @@ impl Plaivo {
             _ => {}
         }
         self.save_settings_soon(cx);
-        self.back(cx);
+        self.close_page(cx);
     }
 
     pub fn rule_actions(&self, cx: &mut Context<Self>) -> Option<Div> {
