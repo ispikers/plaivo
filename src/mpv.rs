@@ -326,6 +326,9 @@ fn event_loop(ctx: Arc<Ctx>, mut on_event: impl FnMut(Event)) {
                         CStr::from_ptr(m.text).to_string_lossy(),
                     )
                 };
+                if prefix == "ffmpeg/demuxer" && text.contains(": Invalid timestamps stream=") {
+                    continue;
+                }
                 log::log!(target: "mpv", level, "[{prefix}] {}", text.trim_end());
             }
             EVENT_COMMAND_REPLY if e.reply != 0 => {

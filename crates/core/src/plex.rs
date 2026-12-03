@@ -908,10 +908,35 @@ pub fn resolve_playable(srv: &Server, cx: &Ctx, key: &str) -> R<Item> {
                     .rating_key
                     .clone();
             }
+            _ if srv.id == DISCOVER_ID => return Ok(srv.single_variant(cx, it)),
             _ => return Ok(it),
         }
     }
     Err("Nothing to play".into())
+}
+
+fn best_variant(master: &str) -> Option<&str> {
+    let mut lines = master.lines();
+    let mut best: Option<(u64, &str)> = None;
+    while let Some(line) = lines.next() {
+        let Some(attrs) = line.strip_prefix("#EXT-X-STREAM-INF:") else {
+            continue;
+        };
+        let Some(uri) = lines.next().map(str::trim) else {
+            break;
+        };
+        if !attrs.contains("RESOLUTION=") || !uri.starts_with("https://") {
+            continue;
+        }
+        let bandwidth = attrs
+            .split(',')
+            .find_map(|a| a.strip_prefix("BANDWIDTH=")?.parse().ok())
+            .unwrap_or(0);
+        if best.is_none_or(|(b, _)| bandwidth > b) {
+            best = Some((bandwidth, uri));
+        }
+    }
+    best.map(|(_, uri)| uri)
 }
 
 static DOWN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -2283,6 +2308,22 @@ impl Server {
             .filter(|g| g.starts_with("plex://")))
     }
 
+    // ffmpeg probes every HLS variant serially (~7s); Discover trailer variants are self-contained.
+    fn single_variant(&self, c: &Ctx, mut it: Item) -> Item {
+        if let Some(part) = it
+            .media
+            .first_mut()
+            .and_then(|m| m.part.first_mut())
+            .filter(|p| p.key.ends_with(".m3u8"))
+            && let Ok(master) = self.fetch_cached(c, &part.key)
+            && let Ok(master) = std::str::from_utf8(&master)
+            && let Some(variant) = best_variant(master)
+        {
+            part.key = variant.to_owned();
+        }
+        it
+    }
+
     pub fn by_guid(&self, c: &Ctx, guid: &str) -> R<Vec<Item>> {
         if self.is_jellyfin() || self.id == DISCOVER_ID {
             return Ok(Vec::new());
@@ -2426,6 +2467,9 @@ impl Server {
     }
 
     pub fn media_url(&self, key: &str) -> String {
+        if key.starts_with("https://") {
+            return key.to_owned();
+        }
         if self.is_jellyfin() {
             return jellyfin::media_url(self, key);
         }
@@ -2764,6 +2808,34 @@ mod tests {
         assert_eq!(it.known_watchlisted(DISCOVER_ID), Some(true));
         assert_eq!(it.known_watchlisted("srv"), None);
         assert_eq!(Item::default().known_watchlisted(DISCOVER_ID), Some(false));
+    }
+
+    #[test]
+    fn trailers_play_their_best_video_variant() {
+        let master = [
+            "#EXTM3U",
+            r#"#EXT-X-STREAM-INF:BANDWIDTH=154000,CODECS="mp4a.40.2,avc1.4D401F",RESOLUTION=320x240"#,
+            "https://cdn/v0.m3u8",
+            r#"#EXT-X-STREAM-INF:BANDWIDTH=1640000,CODECS="mp4a.40.2,avc1.4D401F",RESOLUTION=720x540"#,
+            "https://cdn/v4.m3u8",
+            r#"#EXT-X-STREAM-INF:BANDWIDTH=2000000,CODECS="mp4a.40.2""#,
+            "https://cdn/audio.m3u8",
+        ]
+        .join("\n");
+        assert_eq!(best_variant(&master), Some("https://cdn/v4.m3u8"));
+        let relative = [
+            "#EXTM3U",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1x1",
+            "rel.m3u8",
+        ]
+        .join("\n");
+        assert_eq!(best_variant(&relative), None);
+        let srv = Server {
+            uri: "http://h".into(),
+            token: "t".into(),
+            ..Default::default()
+        };
+        assert_eq!(srv.media_url("https://cdn/v4.m3u8"), "https://cdn/v4.m3u8");
     }
 
     #[test]
