@@ -285,6 +285,7 @@ pub struct Detail {
     pub seasons: Vec<Season>,
     pub season: Option<String>,
     pub watched: bool,
+    pub can_mark_watched: bool,
     pub trailer_key: Option<String>,
     pub photo: Option<String>,
     pub rows: Vec<Row>,
@@ -1312,6 +1313,21 @@ impl Plaivo {
             Vec::new()
         };
         let summary = detail::summary(&it, server_id != DISCOVER_ID);
+        let can_mark_watched = menu::actions(
+            &it,
+            &menu::Context {
+                local: server_id != DISCOVER_ID,
+                details: false,
+                season: false,
+                can_rate: false,
+                can_download: false,
+                signed_in: self.account.lock().unwrap().token.is_some(),
+                watchlisted: None,
+                continue_watching: false,
+            },
+        )
+        .iter()
+        .any(|a| matches!(a, Action::MarkWatched | Action::MarkUnwatched));
         let prefs = self.card_prefs();
         let image =
             |path: &str, w: u32, h: u32| (!path.is_empty()).then(|| srv.image_url(path, w, h));
@@ -1369,7 +1385,8 @@ impl Plaivo {
                 })
                 .collect(),
             watched: it.is_watched(),
-            trailer_key: it.trailer().map(|t| t.rating_key.clone()),
+            can_mark_watched,
+            trailer_key: it.trailer().map(str::to_owned),
             photo: None,
             rows: Vec::new(),
             show_key: Some(it.grandparent_rating_key.clone()).filter(|k| !k.is_empty()),
@@ -1451,6 +1468,7 @@ impl Plaivo {
             seasons: Vec::new(),
             season: None,
             watched: false,
+            can_mark_watched: false,
             trailer_key: None,
             photo: (!info.thumb.is_empty()).then(|| srv.image_url(&info.thumb, 400, 600)),
             rows: [
@@ -1498,12 +1516,6 @@ impl Plaivo {
     }
 
     pub fn related(&self, server_id: String, key: String) -> R<Related> {
-        if server_id == DISCOVER_ID {
-            return Ok(Related {
-                rows: Vec::new(),
-                show_cast: Vec::new(),
-            });
-        }
         let srv = self.server(&server_id)?;
         let it = srv.detail(&self.ctx(true), &key)?;
         let (hubs, cast) = srv.detail_rows(&self.ctx(false), &it)?;
@@ -1518,9 +1530,9 @@ impl Plaivo {
         let it = srv.metadata(&Ctx::new(self.client.clone(), Source::Network), &key)?;
         let token = self.account.lock().unwrap().token.clone();
         let watchlisted = match (&token, it.plex_guid()) {
-            (Some(t), Some(guid)) if matches!(it.kind, ItemKind::Movie | ItemKind::Show) => {
-                self.client.watchlisted(t, guid).ok()
-            }
+            (Some(t), Some(guid)) if matches!(it.kind, ItemKind::Movie | ItemKind::Show) => it
+                .known_watchlisted(&server_id)
+                .or_else(|| self.client.watchlisted(t, guid).ok()),
             _ => None,
         };
         let ctx = menu::Context {
@@ -1541,7 +1553,7 @@ impl Plaivo {
         };
         Ok(ItemMenu {
             actions: menu::actions(&it, &ctx),
-            trailer_key: it.trailer().map(|t| t.rating_key.clone()),
+            trailer_key: it.trailer().map(str::to_owned),
             stars: menu::stars(&it),
             versions: it
                 .media
@@ -2726,12 +2738,6 @@ mod tests {
             (DISCOVER_ID, "t")
         );
         assert!(core.find_owned("p1".into(), "1".into()).unwrap().is_none());
-        assert!(
-            core.related(DISCOVER_ID.into(), "1".into())
-                .unwrap()
-                .rows
-                .is_empty()
-        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -241,7 +241,7 @@ impl Plaivo {
         let (item, watchlisted) = known.map_or((None, None), |(it, w)| (Some(it), w));
         let pending = item.is_none();
         if let Some(it) = item.as_ref().filter(|_| watchlisted.is_none()) {
-            self.fetch_watchlisted(it, cx);
+            self.fetch_watchlisted(&server, it, cx);
         }
         self.menu = Some(ItemMenu {
             at,
@@ -272,7 +272,7 @@ impl Plaivo {
                             let first = m.item.is_none();
                             m.item = Some(it.clone());
                             if first {
-                                this.fetch_watchlisted(&it, cx);
+                                this.fetch_watchlisted(&server, &it, cx);
                             }
                         }
                         Err(e) if m.item.is_none() => {
@@ -287,7 +287,10 @@ impl Plaivo {
         cx.notify();
     }
 
-    pub fn fetch_watchlisted(&mut self, it: &Item, cx: &mut Context<Self>) {
+    pub fn fetch_watchlisted(&mut self, server: &str, it: &Item, cx: &mut Context<Self>) {
+        if let Some((guid, on)) = it.plex_guid().zip(it.known_watchlisted(server)) {
+            return self.set_watchlisted_state(guid, on);
+        }
         let (Some(token), Some(guid)) = (
             self.account.token.clone(),
             it.plex_guid()
@@ -433,7 +436,7 @@ impl Plaivo {
             }
             Action::Trailer => {
                 if let Some(t) = it.trailer() {
-                    self.play(server, t.rating_key.clone(), cx);
+                    self.play(server, t.to_owned(), cx);
                 }
             }
             Action::MarkWatched | Action::MarkUnwatched => {

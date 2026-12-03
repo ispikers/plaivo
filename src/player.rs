@@ -469,9 +469,6 @@ impl Plaivo {
         cx: &mut Context<Self>,
     ) {
         log::info!("play request {server}/{key}");
-        if server == plex::DISCOVER_ID {
-            return self.toast("This title isn't in any of your libraries.", cx);
-        }
         if version.is_none()
             && self.playing()
             && self.player.key == key

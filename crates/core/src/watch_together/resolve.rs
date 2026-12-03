@@ -193,7 +193,46 @@ pub fn pick_episode<'a>(episodes: &'a [Item], m: &Media) -> Option<&'a Item> {
         })
 }
 
+fn by_plex_id(
+    srv: &Server,
+    cx: &Ctx,
+    ids: &BTreeMap<String, String>,
+    kind: ItemKind,
+) -> Option<Item> {
+    srv.by_guid(cx, ids.get("plex")?)
+        .inspect_err(|e| log::warn!("guid lookup on {}: {e}", srv.name))
+        .ok()?
+        .into_iter()
+        .find(|it| it.kind == kind)
+}
+
+fn with_plex_id(
+    ids: &BTreeMap<String, String>,
+    kind: ItemKind,
+    discover: Option<&Server>,
+    cx: &Ctx,
+) -> Option<BTreeMap<String, String>> {
+    if ids.contains_key("plex") {
+        return None;
+    }
+    let discover = discover?;
+    let guid = ["imdb", "tmdb", "tvdb"].iter().find_map(|ns| {
+        let id = ids.get(*ns)?;
+        discover
+            .match_guid(cx, kind, &format!("{ns}://{id}"))
+            .inspect_err(|e| log::warn!("plex id for {ns}://{id}: {e}"))
+            .ok()
+            .flatten()
+    })?;
+    let mut ids = ids.clone();
+    ids.insert("plex".into(), guid);
+    Some(ids)
+}
+
 fn find_title(srv: &Server, cx: &Ctx, target: &Target) -> Option<Item> {
+    if let Some(it) = by_plex_id(srv, cx, target.ids, target.kind) {
+        return Some(it);
+    }
     let hits = srv
         .search(cx, target.title)
         .inspect_err(|e| log::warn!("search on {}: {e}", srv.name))
@@ -205,22 +244,23 @@ fn find_title(srv: &Server, cx: &Ctx, target: &Target) -> Option<Item> {
         .filter(|it| it.kind == target.kind && seen.insert(it.rating_key.clone()))
         .take(CANDIDATES)
         .collect();
-    std::thread::scope(|s| {
-        let full: Vec<_> = candidates
-            .iter()
-            .map(|it| s.spawn(|| srv.metadata(cx, &it.rating_key)))
-            .collect();
-        full.into_iter().find_map(|h| {
-            h.join()
-                .ok()?
-                .inspect_err(|e| log::warn!("metadata on {}: {e}", srv.name))
-                .ok()
-                .filter(|full| target.matches(full))
-        })
-    })
+    let keys: Vec<&str> = candidates.iter().map(|it| it.rating_key.as_str()).collect();
+    if keys.is_empty() {
+        return None;
+    }
+    srv.metadata_batch(cx, &keys)
+        .inspect_err(|e| log::warn!("metadata on {}: {e}", srv.name))
+        .ok()?
+        .into_iter()
+        .find(|full| target.matches(full))
 }
 
 fn find_on(srv: &Server, cx: &Ctx, target: &Target, media: &Media) -> Option<Item> {
+    if media.kind == MediaKind::Episode
+        && let Some(ep) = by_plex_id(srv, cx, &media.ids, ItemKind::Episode)
+    {
+        return Some(ep);
+    }
     let found = find_title(srv, cx, target)?;
     match media.kind {
         MediaKind::Episode => {
@@ -234,7 +274,12 @@ fn find_on(srv: &Server, cx: &Ctx, target: &Target, media: &Media) -> Option<Ite
     }
 }
 
-pub fn find_copy(media: &Media, servers: &[Server], client: &Client) -> Option<(String, Item)> {
+pub fn find_copy(
+    media: &Media,
+    servers: &[Server],
+    discover: Option<&Server>,
+    client: &Client,
+) -> Option<(String, Item)> {
     let cx = Ctx::new(client.clone(), Source::Live);
     if let Some(hint) = media.plaivo()
         && let Some(srv) = servers.iter().find(|s| s.id == hint.server)
@@ -246,6 +291,11 @@ pub fn find_copy(media: &Media, servers: &[Server], client: &Client) -> Option<(
         return Some((srv.id.clone(), it));
     }
     let target = Target::of(media)?;
+    let ids = with_plex_id(target.ids, target.kind, discover, &cx);
+    let target = Target {
+        ids: ids.as_ref().unwrap_or(target.ids),
+        ..target
+    };
     first_on(servers, |srv| find_on(srv, &cx, &target, media))
 }
 
@@ -341,6 +391,15 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn plex_ids_are_looked_up_only_when_missing() {
+        let cx = Ctx::new(Client::new("c".into()), Source::Live);
+        let with = ids_from_guids(["plex://movie/5d77", "imdb://tt1"]);
+        assert!(with_plex_id(&with, ItemKind::Movie, None, &cx).is_none());
+        let without = ids_from_guids(["imdb://tt1"]);
+        assert!(with_plex_id(&without, ItemKind::Movie, None, &cx).is_none());
     }
 
     #[test]

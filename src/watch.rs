@@ -1,5 +1,5 @@
 use crate::app::{Page, Plaivo};
-use crate::plex::{Ctx, Item, ItemKind, Source};
+use crate::plex::{Ctx, DISCOVER_ID, Item, ItemKind, Source};
 use crate::ui::input::{InputEvent, TextInput};
 use crate::ui::theme::Icon;
 use futures::StreamExt;
@@ -437,9 +437,10 @@ impl Plaivo {
         let servers: Vec<_> = self.active_servers().cloned().collect();
         let c = self.client.clone();
         let theirs = media.clone();
+        let discover = self.server(DISCOVER_ID);
         Self::bg(
             cx,
-            move || find_copy(&theirs, &servers, &c),
+            move || find_copy(&theirs, &servers, discover.as_ref(), &c),
             move |this, found, cx| {
                 let w = &mut this.watch;
                 if w.epoch != Some(epoch) || !w.in_room() {

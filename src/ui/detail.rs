@@ -244,7 +244,7 @@ impl Plaivo {
             .copied()
             .find(|a| matches!(a, Action::AddToWatchlist | Action::RemoveFromWatchlist));
         let can_rate = acts.contains(&Action::Rate);
-        let trailer = it.trailer().map(|t| t.rating_key.clone());
+        let trailer = it.trailer().map(str::to_owned);
         let user_stars = Some(menu::stars(it)).filter(|&s| s > 0);
         let menu_key = it.rating_key.clone();
         let page_menu = (server.to_string(), it.rating_key.clone());

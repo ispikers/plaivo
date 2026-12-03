@@ -77,6 +77,9 @@ pub fn actions(it: &Item, c: &Context) -> Vec<Action> {
         && it.view_offset.is_some_and(|o| o > 0)
         && matches!(it.kind, ItemKind::Movie | ItemKind::Episode);
     let season = c.season && it.kind == ItemKind::Episode && !it.parent_rating_key.is_empty();
+    let plex_title = c.signed_in
+        && it.plex_guid().is_some()
+        && matches!(it.kind, ItemKind::Movie | ItemKind::Show);
     let mut v = Vec::new();
     if in_progress {
         v.push(Action::FromStart);
@@ -84,7 +87,7 @@ pub fn actions(it: &Item, c: &Context) -> Vec<Action> {
     if it.trailer().is_some() {
         v.push(Action::Trailer);
     }
-    if library {
+    if library || (plex_title && !c.local) {
         let started = in_progress || it.viewed_leaf_count.is_some_and(|n| n > 0);
         if !it.is_watched() {
             v.push(Action::MarkWatched);
@@ -105,10 +108,7 @@ pub fn actions(it: &Item, c: &Context) -> Vec<Action> {
     if library && c.can_download {
         v.push(Action::Download);
     }
-    if c.signed_in
-        && it.plex_guid().is_some()
-        && matches!(it.kind, ItemKind::Movie | ItemKind::Show)
-    {
+    if plex_title {
         v.push(if c.watchlisted == Some(true) {
             Action::RemoveFromWatchlist
         } else {
@@ -207,7 +207,7 @@ pub fn file_info(it: &Item) -> Vec<FileInfoLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plex::{Extras, Part, Stream};
+    use crate::plex::{MetadataList, Part, Stream};
 
     fn ctx() -> Context {
         Context {
@@ -324,7 +324,7 @@ mod tests {
             kind: ItemKind::Movie,
             guid: "plex://movie/5d77".into(),
             view_count: Some(1),
-            extras: Some(Extras {
+            extras: Some(MetadataList {
                 metadata: vec![Item {
                     rating_key: "9".into(),
                     subtype: "trailer".into(),
@@ -365,7 +365,46 @@ mod tests {
         );
         assert_eq!(
             discover,
-            [Action::Trailer, Action::AddToWatchlist, Action::Details]
+            [
+                Action::Trailer,
+                Action::MarkUnwatched,
+                Action::AddToWatchlist,
+                Action::Details
+            ]
+        );
+    }
+
+    #[test]
+    fn discover_titles_offer_their_trailer_and_watched_state() {
+        let movie = Item {
+            kind: ItemKind::Movie,
+            guid: "plex://movie/675a".into(),
+            primary_extra_key: "/library/metadata/675a/extras/6a61".into(),
+            ..Default::default()
+        };
+        let discover = Context {
+            local: false,
+            can_rate: false,
+            can_download: false,
+            ..ctx()
+        };
+        assert_eq!(movie.trailer(), Some("6a61"));
+        assert_eq!(
+            actions(&movie, &discover),
+            [
+                Action::Trailer,
+                Action::MarkWatched,
+                Action::AddToWatchlist,
+                Action::Details
+            ]
+        );
+        let signed_out = Context {
+            signed_in: false,
+            ..discover
+        };
+        assert_eq!(
+            actions(&movie, &signed_out),
+            [Action::Trailer, Action::Details]
         );
     }
 

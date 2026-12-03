@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use crate::first;
 use crate::plex::{
-    Backend, Client, Ctx, Directory, Extras, Guid, Hub, Image, Item, ItemKind, Marker, MarkerKind,
-    Media, OnDeck, PRODUCT, Part, Person, PersonInfo, R, Rating, Server, Sort, Stream, StreamKind,
-    Tag, Transcode, drain, encode, err,
+    Backend, Client, Ctx, Directory, Guid, Hub, Image, Item, ItemKind, Marker, MarkerKind, Media,
+    MetadataList, OnDeck, PRODUCT, Part, Person, PersonInfo, R, Rating, Server, Sort, Stream,
+    StreamKind, Tag, Transcode, drain, encode, err,
 };
 use crate::trackers::PlayState;
 
@@ -861,7 +861,7 @@ pub fn metadata(srv: &Server, c: &Ctx, key: &str) -> R<Item> {
             ..t
         });
         let metadata: Vec<Item> = trailers.chain(features).collect();
-        it.extras = (!metadata.is_empty()).then_some(Extras { metadata });
+        it.extras = (!metadata.is_empty()).then_some(MetadataList { metadata });
     }
     Ok(it)
 }

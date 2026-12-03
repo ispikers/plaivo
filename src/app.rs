@@ -2927,12 +2927,12 @@ impl Plaivo {
     }
 
     fn load_related(&mut self, server: &str, it: &Item, cx: &mut Context<Self>) {
-        self.fetch_watchlisted(it, cx);
+        self.fetch_watchlisted(server, it, cx);
         self.load_neighbours(server, it, cx);
         if self.owned_check.take_if(|k| *k == it.rating_key).is_some() {
             self.open_owned_copy(it, cx);
         }
-        let Some(srv) = self.server(server).filter(|_| server != DISCOVER_ID) else {
+        let Some(srv) = self.server(server) else {
             return;
         };
         let (server, key) = (server.to_owned(), it.rating_key.clone());

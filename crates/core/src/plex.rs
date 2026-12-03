@@ -16,6 +16,7 @@ pub type R<T> = Result<T, String>;
 pub(crate) const PRODUCT: &str = "Plaivo";
 const PLEX_TV: &str = "https://plex.tv/api/v2";
 pub const DISCOVER_ID: &str = "discover";
+const LIST_TRIM: &str = "&excludeElements=Media,Role,Director,Writer,Producer,Genre,Country";
 const DISCOVER_URI: &str = "https://discover.provider.plex.tv";
 
 #[derive(Clone)]
@@ -249,6 +250,8 @@ pub struct Item {
     pub added_at: Option<i64>,
     pub last_viewed_at: Option<i64>,
     pub user_rating: Option<f64>,
+    #[serde(rename = "watchlistedAt", deserialize_with = "present")]
+    pub watchlisted: bool,
     #[serde(rename = "librarySectionID", deserialize_with = "flex_string")]
     pub library_section_id: String,
     pub primary_extra_key: String,
@@ -264,7 +267,9 @@ pub struct Item {
     #[serde(rename = "Image")]
     pub images: Vec<Image>,
     #[serde(rename = "Extras")]
-    pub extras: Option<Extras>,
+    pub extras: Option<MetadataList>,
+    #[serde(rename = "Children", skip_serializing)]
+    pub children: MetadataList,
     #[serde(rename = "OnDeck")]
     pub on_deck: Option<Box<OnDeck>>,
     #[serde(rename = "Related", skip_serializing)]
@@ -411,6 +416,10 @@ fn flex_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     })
 }
 
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    serde::de::IgnoredAny::deserialize(d).map(|_| true)
+}
+
 fn flex_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     Ok(match serde_json::Value::deserialize(d)? {
         serde_json::Value::String(s) => s,
@@ -454,7 +463,7 @@ pub struct Image {
 
 #[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
-pub struct Extras {
+pub struct MetadataList {
     #[serde(rename = "Metadata")]
     pub metadata: Vec<Item>,
 }
@@ -707,16 +716,17 @@ impl Item {
         self.extras.as_ref().map_or(&[], |e| &e.metadata)
     }
 
-    pub fn trailer(&self) -> Option<&Item> {
-        let primary = self
-            .primary_extra_key
+    pub fn trailer(&self) -> Option<&str> {
+        self.primary_extra_key
             .rsplit('/')
             .next()
-            .filter(|k| !k.is_empty());
-        self.extras()
-            .iter()
-            .find(|x| Some(x.rating_key.as_str()) == primary)
-            .or_else(|| self.extras().iter().find(|x| x.subtype == "trailer"))
+            .filter(|k| !k.is_empty())
+            .or_else(|| {
+                self.extras()
+                    .iter()
+                    .find(|x| x.subtype == "trailer")
+                    .map(|x| x.rating_key.as_str())
+            })
     }
 
     pub fn rating_labels(&self) -> Vec<(RatingSource, String)> {
@@ -784,6 +794,10 @@ impl Item {
             pick(StreamKind::Audio),
             pick(StreamKind::Subtitle),
         ])
+    }
+
+    pub fn known_watchlisted(&self, server: &str) -> Option<bool> {
+        (server == DISCOVER_ID).then_some(self.watchlisted)
     }
 
     pub fn plex_guid(&self) -> Option<&str> {
@@ -870,6 +884,9 @@ pub fn resolve_playable(srv: &Server, cx: &Ctx, key: &str) -> R<Item> {
     let mut key = key.to_owned();
     for _ in 0..4 {
         let it = srv.metadata(cx, &key)?;
+        if srv.id == DISCOVER_ID && it.kind != ItemKind::Clip {
+            return Err("This title isn't in any of your libraries.".into());
+        }
         match it.kind {
             ItemKind::Show
                 if it
@@ -1777,7 +1794,7 @@ impl Server {
         let mut hubs = self
             .get::<Container>(
                 c,
-                &format!("/hubs/sections/{key}?count=20&includeLibraryPlaylists=0"),
+                &format!("/hubs/sections/{key}?count=20&includeLibraryPlaylists=0{LIST_TRIM}"),
             )?
             .hub;
         hubs.retain(|h| {
@@ -1944,8 +1961,8 @@ impl Server {
         size: usize,
         sort: Sort,
     ) -> R<(Vec<Item>, usize)> {
-        // Discover rejects large container sizes, so page it in small chunks like plezy does.
-        self.paged_all(c, &watchlist_path(shows, sort), start, start + size, 25)
+        // Discover rejects container sizes above 100.
+        self.paged_all(c, &watchlist_path(shows, sort), start, start + size, 100)
     }
 
     fn paged_all(
@@ -1991,9 +2008,16 @@ impl Server {
 
     fn paged(&self, c: &Ctx, path: &str, start: usize, size: usize) -> R<(Vec<Item>, usize)> {
         let sep = if path.contains('?') { '&' } else { '?' };
+        let trim = if self.id == DISCOVER_ID {
+            ""
+        } else {
+            LIST_TRIM
+        };
         let ct: Container = self.get(
             c,
-            &format!("{path}{sep}X-Plex-Container-Start={start}&X-Plex-Container-Size={size}"),
+            &format!(
+                "{path}{sep}X-Plex-Container-Start={start}&X-Plex-Container-Size={size}{trim}"
+            ),
         )?;
         let total = ct.total_size.unwrap_or(start + ct.size);
         Ok((ct.metadata, total))
@@ -2007,7 +2031,7 @@ impl Server {
         let include = if self.id == DISCOVER_ID {
             ""
         } else {
-            "&includeRelated=1&includeRelatedCount=20"
+            "&includeRelated=1&includeRelatedCount=20&includeChildren=1&excludeAllLeaves=1"
         };
         self.fetch_metadata(c, key, include)
     }
@@ -2016,7 +2040,12 @@ impl Server {
         if self.is_jellyfin() {
             return jellyfin::metadata(self, c, key);
         }
-        let mut it = self.get::<Container>(c, &format!("/library/metadata/{key}?includeOnDeck=1&includeMarkers=1&includeGuids=1&includeExtras=1{include}"))?.metadata.into_iter().next().ok_or("Item not found")?;
+        let user = if self.id == DISCOVER_ID {
+            "&includeUserState=1"
+        } else {
+            ""
+        };
+        let mut it = self.get::<Container>(c, &format!("/library/metadata/{key}?includeOnDeck=1&includeMarkers=1&includeGuids=1&includeExtras=1{user}{include}"))?.metadata.into_iter().next().ok_or("Item not found")?;
         for (i, m) in it.media.iter_mut().enumerate() {
             m.source_id = i.to_string();
         }
@@ -2026,12 +2055,40 @@ impl Server {
     fn related(&self, c: &Ctx, it: &Item) -> R<Vec<Hub>> {
         let mut hubs = if self.is_jellyfin() {
             jellyfin::related(self, c, &it.rating_key)?
+        } else if self.id == DISCOVER_ID {
+            self.discover_related(c, &it.rating_key)?
         } else {
             it.related.hub.clone()
         };
         hubs.retain(|h| !h.metadata.is_empty());
         hubs.truncate(3);
         Ok(hubs)
+    }
+
+    fn discover_related(&self, c: &Ctx, key: &str) -> R<Vec<Hub>> {
+        let stubs = self
+            .get::<Container>(c, &format!("/library/metadata/{key}/related"))?
+            .hub;
+        Ok(std::thread::scope(|s| {
+            let rows: Vec<_> = stubs
+                .into_iter()
+                .filter(|h| h.kind != ItemKind::Clip)
+                .take(3)
+                .map(|h| {
+                    s.spawn(move || Hub {
+                        metadata: self
+                            .get::<Container>(c, &h.key)
+                            .map(|ct| ct.metadata)
+                            .unwrap_or_default(),
+                        title: h.title,
+                        key: h.key,
+                        id: h.id,
+                        ..Default::default()
+                    })
+                })
+                .collect();
+            rows.into_iter().filter_map(|t| t.join().ok()).collect()
+        }))
     }
 
     pub fn detail_rows(&self, c: &Ctx, it: &Item) -> R<(Vec<Hub>, Vec<Person>)> {
@@ -2064,7 +2121,12 @@ impl Server {
         self.library_action(
             c,
             &format!(
-                "/:/{}?key={}",
+                "{}/{}?key={}",
+                if self.id == DISCOVER_ID {
+                    "/actions"
+                } else {
+                    "/:"
+                },
                 if watched { "scrobble" } else { "unscrobble" },
                 encode(key)
             ),
@@ -2156,7 +2218,7 @@ impl Server {
         Ok(self
             .get::<Container>(
                 c,
-                &format!("/library/metadata/{key}/children?excludeAllLeaves=1"),
+                &format!("/library/metadata/{key}/children?excludeAllLeaves=1{LIST_TRIM}"),
             )?
             .metadata)
     }
@@ -2184,7 +2246,10 @@ impl Server {
             let airing = id.zip(discover).map(|(id, d)| {
                 s.spawn(move || d.get::<Container>(c, &format!("/library/metadata/{id}")))
             });
-            let seasons = self.show_seasons(c, &show.rating_key);
+            let seasons = match std::mem::take(&mut show.children.metadata) {
+                inline if !inline.is_empty() => Ok(inline),
+                _ => self.show_seasons(c, &show.rating_key),
+            };
             (seasons, airing.and_then(|h| h.join().ok()?.ok()))
         });
         if let Some(d) = airing.and_then(|ct| ct.metadata.into_iter().next()) {
@@ -2192,6 +2257,67 @@ impl Server {
             show.next_episode_originally_available_at = d.next_episode_originally_available_at;
         }
         seasons
+    }
+
+    pub fn match_guid(&self, c: &Ctx, kind: ItemKind, external: &str) -> R<Option<String>> {
+        let kind_id = match kind {
+            ItemKind::Movie => 1,
+            ItemKind::Show => 2,
+            _ => return Ok(None),
+        };
+        if self.id != DISCOVER_ID {
+            return Ok(None);
+        }
+        Ok(self
+            .get::<Container>(
+                c,
+                &format!(
+                    "/library/metadata/matches?type={kind_id}&guid={}",
+                    encode(external)
+                ),
+            )?
+            .metadata
+            .into_iter()
+            .find(|it| it.kind == kind)
+            .map(|it| it.guid)
+            .filter(|g| g.starts_with("plex://")))
+    }
+
+    pub fn by_guid(&self, c: &Ctx, guid: &str) -> R<Vec<Item>> {
+        if self.is_jellyfin() || self.id == DISCOVER_ID {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .get::<Container>(
+                c,
+                &format!("/library/all?guid={}&includeGuids=1", encode(guid)),
+            )?
+            .metadata)
+    }
+
+    pub fn metadata_batch(&self, c: &Ctx, keys: &[&str]) -> R<Vec<Item>> {
+        if self.is_jellyfin() {
+            return Ok(std::thread::scope(|s| {
+                let jobs: Vec<_> = keys
+                    .iter()
+                    .map(|k| s.spawn(move || self.metadata(c, k)))
+                    .collect();
+                jobs.into_iter()
+                    .filter_map(|j| {
+                        j.join()
+                            .ok()?
+                            .inspect_err(|e| log::warn!("metadata on {}: {e}", self.name))
+                            .ok()
+                    })
+                    .collect()
+            }));
+        }
+        Ok(self
+            .get::<Container>(
+                c,
+                &format!("/library/metadata/{}?includeGuids=1", keys.join(",")),
+            )?
+            .metadata)
     }
 
     pub fn all_episodes(&self, c: &Ctx, show: &str) -> R<Vec<Item>> {
@@ -2254,6 +2380,9 @@ impl Server {
     ) -> bool {
         if self.is_jellyfin() {
             return jellyfin::timeline(self, c, key, state, time_ms, transcode_session);
+        }
+        if self.id == DISCOVER_ID {
+            return false;
         }
         let state = state.as_str();
         let url = format!(
@@ -2319,7 +2448,9 @@ impl Server {
         audio_codecs: &str,
         picks: Picks,
     ) -> (String, Option<Transcode>) {
-        let transcode = if force_transcode {
+        let transcode = if self.id == DISCOVER_ID {
+            None
+        } else if force_transcode {
             Some(Quality::find(kbps).unwrap_or(&QUALITIES[0]))
         } else {
             Quality::find(kbps).filter(|q| !q.covers(media))
@@ -2619,6 +2750,20 @@ mod tests {
                 ("Birthplace", "Oslo".to_owned())
             ]
         );
+    }
+
+    #[test]
+    fn show_details_carry_seasons_and_discover_watchlist_state() {
+        let json = r#"{"MediaContainer":{"Metadata":[{"ratingKey":"1","type":"show","guid":"plex://show/5d9c","watchlistedAt":1786839675,"Children":{"size":1,"Metadata":[{"ratingKey":"2","type":"season","index":1}]}}]}}"#;
+        let it = serde_json::from_str::<Envelope<Container>>(json)
+            .unwrap()
+            .media_container
+            .metadata
+            .remove(0);
+        assert_eq!(it.children.metadata[0].rating_key, "2");
+        assert_eq!(it.known_watchlisted(DISCOVER_ID), Some(true));
+        assert_eq!(it.known_watchlisted("srv"), None);
+        assert_eq!(Item::default().known_watchlisted(DISCOVER_ID), Some(false));
     }
 
     #[test]
@@ -3243,7 +3388,7 @@ mod tests {
             ("/library/metadata/7/clearLogo/1", Some("5d77"), Some(8.0))
         );
         assert_eq!(
-            it.trailer().map(|t| t.rating_key.as_str()),
+            it.trailer(),
             Some("91"),
             "primary extra wins over the first trailer"
         );

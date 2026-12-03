@@ -224,7 +224,6 @@ fun DetailScreen(
         }
     }
     if (d == null) return Message(error ?: "Loading…")
-    val library = d.server != discover
     val isPerson = d.kind == ItemKind.PERSON
     fun setWatched(on: Boolean) =
         scope.launch {
@@ -272,7 +271,7 @@ fun DetailScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                RoundActions(d, library, {}, Modifier, { setWatched(!d.watched) })
+                                RoundActions(d, {}, Modifier, { setWatched(!d.watched) })
                                 Spacer(Modifier.weight(1f))
                                 MediaLine(d)
                             }
@@ -351,7 +350,6 @@ fun DetailScreen(
                                 }
                                 RoundActions(
                                     d,
-                                    library,
                                     { hint = it },
                                     if (d.playKey == null) Modifier.focusRequester(focus) else Modifier,
                                     { setWatched(!d.watched) },
@@ -536,7 +534,6 @@ private fun MediaLine(d: Detail) {
 @Composable
 private fun RoundActions(
     d: Detail,
-    library: Boolean,
     onHint: (String) -> Unit,
     modifier: Modifier = Modifier,
     toggleWatched: () -> Unit,
@@ -544,7 +541,7 @@ private fun RoundActions(
     val play = LocalPlay.current
     val menu = LocalCardMenu.current
     d.trailerKey?.let { t -> RoundAction(Glyph.Movie, "Play trailer", onHint) { play(d.card(t)) } }
-    if (library)
+    if (d.canMarkWatched)
         RoundAction(
             if (d.watched) Glyph.Remove else Glyph.Check,
             if (d.watched) "Mark as unwatched" else "Mark as watched",
