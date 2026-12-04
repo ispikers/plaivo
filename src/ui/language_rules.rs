@@ -1,14 +1,14 @@
-use crate::app::{Category, Nav, Plaivo, join};
+use crate::app::{Category, Nav, Page, Plaivo, join};
 use crate::prefs::{LANGUAGES, LanguageRule, SubtitleMode, language_name};
 use crate::settings::library_key;
 use crate::ui::settings::note;
 use crate::ui::theme::{self, Icon};
 use crate::ui::widgets::{
-    chip, icon, nav_row, pill, round_button, row, scroll_box, scroll_handle, scrollbar, section,
+    TypeAhead, Typed, chip, icon, nav_row, pill, round_button, row, scroll_box, scrollbar, section,
 };
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, SharedString, Stateful, Window, div,
-    prelude::*, px,
+    AnyElement, Context, Div, ElementId, FontWeight, Keystroke, ScrollHandle, SharedString,
+    Stateful, Window, div, prelude::*, px,
 };
 
 pub const ADD_LIST_H: f32 = 260.;
@@ -17,6 +17,8 @@ pub struct RuleDraft {
     index: Option<usize>,
     rule: LanguageRule,
     adding: Option<bool>,
+    add_keys: TypeAhead,
+    add_scroll: ScrollHandle,
 }
 
 pub fn toggle(list: &mut Vec<String>, value: &str) {
@@ -155,8 +157,40 @@ impl Plaivo {
             index,
             rule,
             adding: None,
+            add_keys: TypeAhead::default(),
+            add_scroll: ScrollHandle::new(),
         });
         self.navigate(Nav::Settings(Some(Category::LanguageOverride)), true, cx);
+    }
+
+    pub fn override_list_open(&self) -> bool {
+        self.page == Page::Settings
+            && self.settings_page == Some(Category::LanguageOverride)
+            && self.rule_draft.as_ref().is_some_and(|d| d.adding.is_some())
+    }
+
+    pub fn close_override_list(&mut self) {
+        if let Some(d) = &mut self.rule_draft {
+            d.adding = None;
+        }
+    }
+
+    pub fn override_language_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(d) = &mut self.rule_draft else {
+            return false;
+        };
+        let Some(subtitles) = d.adding else {
+            return false;
+        };
+        let options = addable(&d.rule, subtitles);
+        let names: Vec<&str> = options.iter().map(|(name, _)| *name).collect();
+        match d.add_keys.key(k, &names) {
+            Typed::Ignored => return false,
+            Typed::Moved => {}
+            Typed::Picked(i) => add_language(d, subtitles, options[i].1),
+        }
+        cx.notify();
+        true
     }
 
     fn edit_rule(&mut self, f: impl FnOnce(&mut RuleDraft), cx: &mut Context<Self>) {
@@ -193,20 +227,13 @@ impl Plaivo {
         ))
     }
 
-    fn language_order(
-        &self,
-        d: &RuleDraft,
-        subtitles: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn language_order(&self, d: &RuleDraft, subtitles: bool, cx: &mut Context<Self>) -> Div {
         let list = if subtitles {
             &d.rule.subtitles
         } else {
             &d.rule.audio
         };
         let prefix = if subtitles { "rule-sub" } else { "rule-audio" };
-        let scroll = scroll_handle((prefix, 9999usize), window, cx);
         let n = list.len();
         let rows = list.iter().enumerate().map(|(i, code)| {
             let mv = move |delta: isize| {
@@ -313,41 +340,33 @@ impl Plaivo {
         });
         let open = d.adding == Some(subtitles);
         let add_list = open.then(|| {
+            let scroll = &d.add_scroll;
             scroll_box((prefix, 9999usize))
-                .track_scroll(&scroll)
+                .track_scroll(scroll)
                 .max_h(px(ADD_LIST_H))
                 .rounded(px(8.))
                 .border_1()
                 .border_color(theme::outline())
                 .p(px(4.))
-                .flex()
-                .flex_col()
-                .children(
-                    LANGUAGES
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, (_, codes))| !list.iter().any(|c| c == codes[0]))
-                        .map(|(i, (name, codes))| {
-                            let code = codes[0];
-                            check_row((prefix, 10_000 + i), *name, false).on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.edit_rule(
-                                        |d| {
-                                            (if subtitles {
-                                                &mut d.rule.subtitles
-                                            } else {
-                                                &mut d.rule.audio
-                                            })
-                                            .push(code.to_owned());
-                                            d.adding = None;
-                                        },
-                                        cx,
-                                    )
-                                },
-                            ))
-                        }),
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .on_children_prepainted(d.add_keys.reveal_in(scroll))
+                        .children(addable(&d.rule, subtitles).into_iter().enumerate().map(
+                            |(i, (name, code))| {
+                                check_row((prefix, 10_000 + i), name, false)
+                                    .h(px(24.))
+                                    .when(d.add_keys.highlight == Some(i), |r| {
+                                        r.bg(theme::tint(0.08))
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.edit_rule(|d| add_language(d, subtitles, code), cx)
+                                    }))
+                            },
+                        )),
                 )
-                .child(scrollbar(&scroll))
+                .child(scrollbar(scroll))
         });
         let title = if subtitles { "Subtitles" } else { "Audio" };
         card(title, "The first language the video has is used")
@@ -380,7 +399,9 @@ impl Plaivo {
                                     None
                                 } else {
                                     Some(subtitles)
-                                }
+                                };
+                                d.add_keys = TypeAhead::default();
+                                d.add_scroll = ScrollHandle::new();
                             },
                             cx,
                         )
@@ -390,7 +411,7 @@ impl Plaivo {
             .children(add_list)
     }
 
-    pub fn render_language_override(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub fn render_language_override(&mut self, cx: &mut Context<Self>) -> Div {
         let Some(d) = self.rule_draft.as_ref() else {
             return div().child(note("Open an override from Audio & Subtitles to edit it."));
         };
@@ -410,8 +431,8 @@ impl Plaivo {
         rule_columns(
             libraries,
             column("Languages")
-                .child(self.language_order(d, false, window, cx))
-                .child(self.language_order(d, true, window, cx))
+                .child(self.language_order(d, false, cx))
+                .child(self.language_order(d, true, cx))
                 .child(mode),
         )
     }
@@ -466,6 +487,29 @@ impl Plaivo {
         });
         names.collect::<Vec<_>>().join(", ")
     }
+}
+
+fn addable(rule: &LanguageRule, subtitles: bool) -> Vec<(&'static str, &'static str)> {
+    let list = if subtitles {
+        &rule.subtitles
+    } else {
+        &rule.audio
+    };
+    LANGUAGES
+        .iter()
+        .filter(|(_, codes)| !list.iter().any(|c| c == codes[0]))
+        .map(|(name, codes)| (*name, codes[0]))
+        .collect()
+}
+
+fn add_language(d: &mut RuleDraft, subtitles: bool, code: &str) {
+    (if subtitles {
+        &mut d.rule.subtitles
+    } else {
+        &mut d.rule.audio
+    })
+    .push(code.to_owned());
+    d.adding = None;
 }
 
 pub fn rule_buttons(

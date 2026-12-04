@@ -77,7 +77,7 @@ impl Root {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page_dirty = std::mem::take(&mut self.page_dirty);
-        let (page, focus, mini, overlays, toast) = self.app.update(cx, |app, cx| {
+        let (page, picking, focus, mini, overlays, toast) = self.app.update(cx, |app, cx| {
             if app.start_frame(window, page_dirty) {
                 let id = cx.entity_id();
                 window.on_next_frame(move |_, cx| cx.notify(id));
@@ -93,10 +93,11 @@ impl Render for Root {
                 .toast
                 .clone()
                 .map(|msg| app.render_toast(msg, lift).into_any_element());
-            (app.page, app.focus.clone(), mini, overlays, toast)
+            let picking = app.language_picker_open();
+            (app.page, picking, app.focus.clone(), mini, overlays, toast)
         });
         let context = match page {
-            Page::Player => Some(keymap::PLAYER),
+            Page::Player if !picking => Some(keymap::PLAYER),
             Page::Logs => Some(keymap::LOGS),
             _ => None,
         };
@@ -300,7 +301,9 @@ impl Plaivo {
         match self.page {
             Page::Player => {
                 self.wake_controls(cx);
-                if self.player.panel.is_some() {
+                if self.language_picker_open() {
+                    self.player.sub_search.picking = false;
+                } else if self.player.panel.is_some() {
                     self.player.panel = None;
                 } else if window.is_fullscreen() {
                     window.toggle_fullscreen();
@@ -311,6 +314,7 @@ impl Plaivo {
                 }
             }
             Page::Logs if self.log_selection.is_some() => self.log_selection = None,
+            _ if self.override_list_open() => self.close_override_list(),
             _ if self.sub_page() => self.back(cx),
             _ => return,
         }
@@ -337,10 +341,21 @@ impl Plaivo {
 
     // Space stays a raw key: tap pauses on release and hold boosts, which a binding can't express.
     fn on_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.override_list_open() && self.override_language_key(&ev.keystroke, cx) {
+            return cx.stop_propagation();
+        }
+        if let Some(subtitles) = self.language_list_open()
+            && self.language_list_key(subtitles, &ev.keystroke, cx)
+        {
+            return cx.stop_propagation();
+        }
         if self.page != Page::Player {
             return;
         }
         self.wake_controls(cx);
+        if self.language_picker_open() && self.subtitle_language_key(&ev.keystroke, cx) {
+            return cx.stop_propagation();
+        }
         if ev.keystroke.key != "space" {
             return;
         }
@@ -393,7 +408,7 @@ impl Plaivo {
             Page::HubList => self.render_hub_list(window, cx),
             Page::Search => self.render_search(window, cx),
             Page::Detail => self.render_detail(window, cx),
-            Page::Settings => self.render_settings_page(window, cx),
+            Page::Settings => self.render_settings_page(cx),
             Page::Licenses => self.render_licenses(cx),
             Page::Logs => self.render_logs(cx),
             Page::AddServer => self.render_add_server(window, cx),
@@ -898,6 +913,7 @@ impl Plaivo {
             "srv",
             Some(Icon::Server),
             self.home_server_choices(),
+            None,
             |this, id, cx| this.pick_home_server(id, cx),
             cx,
         )

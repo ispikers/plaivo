@@ -2,14 +2,13 @@ use crate::app::{Plaivo, first, join};
 use crate::player::Panel;
 use crate::plex::{Ctx, Source, Stream, SubtitleResult};
 use crate::ui::theme::{self, Icon};
-use crate::ui::widgets::{chip, icon, scroll_handle, scrollbar};
-use gpui::{Context, FontWeight, SharedString, Window, div, prelude::*, px};
+use crate::ui::widgets::{Typed, backdrop, floating, icon, scroll_handle, scrollbar, shadow};
+use gpui::{Context, FontWeight, Keystroke, SharedString, Window, div, prelude::*, px};
 use plaivo_core::prefs::{LANGUAGES, language_label, two_letter};
 use std::time::Duration;
 
 const POLL: Duration = Duration::from_millis(1500);
 const POLL_TRIES: usize = 10;
-const CHIP_LANGUAGES: usize = 10;
 
 fn subtitle_keys(streams: &[Stream]) -> Vec<String> {
     streams
@@ -19,7 +18,39 @@ fn subtitle_keys(streams: &[Stream]) -> Vec<String> {
         .collect()
 }
 
+fn search_languages() -> impl Iterator<Item = (&'static str, &'static str)> {
+    LANGUAGES
+        .iter()
+        .filter_map(|(name, c)| Some((*name, c.iter().copied().find(|c| c.len() == 2)?)))
+}
+
 impl Plaivo {
+    pub fn language_picker_open(&self) -> bool {
+        self.player.sub_search.picking && self.player.panel == Some(Panel::SubtitleSearch)
+    }
+
+    fn toggle_language_picker(&mut self, cx: &mut Context<Self>) {
+        let s = &mut self.player.sub_search;
+        s.picking = !s.picking;
+        s.langs
+            .open(search_languages().position(|(_, code)| code == s.language));
+        cx.notify();
+    }
+
+    pub fn subtitle_language_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let names: Vec<&str> = search_languages().map(|(name, _)| name).collect();
+        match self.player.sub_search.langs.key(k, &names) {
+            Typed::Ignored => return false,
+            Typed::Moved => cx.notify(),
+            Typed::Picked(i) => {
+                if let Some((_, code)) = search_languages().nth(i) {
+                    self.search_subtitles(code.to_owned(), cx);
+                }
+            }
+        }
+        true
+    }
+
     pub fn open_subtitle_search(&mut self, cx: &mut Context<Self>) {
         let language = two_letter(self.preferred_subtitle_language())
             .unwrap_or("en")
@@ -37,6 +68,7 @@ impl Plaivo {
         s.generation += 1;
         let generation = s.generation;
         s.language = language.clone();
+        s.picking = false;
         s.results = None;
         Self::bg(
             cx,
@@ -139,32 +171,102 @@ impl Plaivo {
         let vh = f32::from(window.viewport_size().height);
         let scroll = scroll_handle("sub-results", window, cx);
         let s = &self.player.sub_search;
+        let lang_scroll = s.lang_scroll.clone();
         let current = s.language.as_str();
-        let preferred = two_letter(self.preferred_subtitle_language());
-        let mut codes: Vec<&'static str> = preferred
-            .into_iter()
-            .chain(
-                LANGUAGES
-                    .iter()
-                    .filter_map(|(_, c)| c.iter().copied().find(|c| c.len() == 2)),
-            )
-            .collect();
-        let mut seen = std::collections::HashSet::new();
-        codes.retain(|c| seen.insert(*c));
-        codes.truncate(CHIP_LANGUAGES);
-        let chips = div().flex().flex_wrap().gap(px(6.)).p(px(12.)).children(
-            codes.into_iter().enumerate().map(|(i, code)| {
-                let selected = code == current;
-                chip(
-                    ("sub-lang", i),
-                    language_label(code).unwrap_or(code),
-                    selected,
-                )
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.search_subtitles(code.to_owned(), cx)),
-                )
-            }),
+        let picker = div().p(px(12.)).flex().child(
+            div()
+                .id("sub-lang")
+                .h(px(36.))
+                .pl(px(14.))
+                .pr(px(8.))
+                .rounded(px(18.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .cursor_pointer()
+                .bg(theme::tint(0.08))
+                .hover(|s| s.bg(theme::tint(0.14)))
+                .text_size(px(14.))
+                .child(language_label(current).unwrap_or(current).to_owned())
+                .child(icon(
+                    if s.picking {
+                        Icon::ExpandLess
+                    } else {
+                        Icon::ExpandMore
+                    },
+                    20.,
+                    theme::muted(),
+                ))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_language_picker(cx))),
         );
+        let dropdown = s.picking.then(|| {
+            let rows =
+                search_languages().enumerate().map(|(i, (name, code))| {
+                    let selected = code == current;
+                    div()
+                        .id(("sub-lang-option", i))
+                        .h(px(36.))
+                        .flex_none()
+                        .px(px(10.))
+                        .rounded(px(8.))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .when(s.langs.highlight == Some(i), |d| d.bg(theme::tint(0.08)))
+                        .hover(|s| s.bg(theme::tint(0.08)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(14.))
+                                .font_weight(if selected {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .child(name),
+                        )
+                        .when(selected, |d| d.child(icon(Icon::Check, 18., theme::text())))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.search_subtitles(code.to_owned(), cx)
+                        }))
+                });
+            backdrop(
+                "sub-lang-backdrop",
+                cx.listener(|this, _, _, cx| {
+                    this.player.sub_search.picking = false;
+                    cx.notify();
+                }),
+            )
+            .child(
+                floating("sub-lang-list")
+                    .absolute()
+                    .top_0()
+                    .left(px(12.))
+                    .bottom(px(12.))
+                    .w(px(220.))
+                    .rounded(px(12.))
+                    .bg(theme::surface())
+                    .border_1()
+                    .border_color(theme::outline())
+                    .shadow(shadow(24., 0.5))
+                    .child(
+                        div()
+                            .id("sub-langs")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&lang_scroll)
+                            .p(px(6.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .on_children_prepainted(s.langs.reveal_in(&lang_scroll))
+                                    .children(rows),
+                            )
+                            .child(scrollbar(&lang_scroll)),
+                    ),
+            )
+        });
         let downloading = &s.downloading;
         let body = match &s.results {
             None => div()
@@ -266,15 +368,17 @@ impl Plaivo {
         self.panel_shell("sub-search", Panel::SubtitleSearch, cx)
             .w(px(640.))
             .h(px((vh - 220.).clamp(240., 620.)))
-            .child(chips)
+            .child(picker)
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_col()
                     .font_weight(FontWeight::NORMAL)
-                    .child(body),
+                    .child(body)
+                    .children(dropdown),
             )
     }
 }

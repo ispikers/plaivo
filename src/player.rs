@@ -132,6 +132,9 @@ pub const SPEEDS: &[f64] = &[0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 #[derive(Default)]
 pub struct SubSearch {
     pub language: String,
+    pub picking: bool,
+    pub langs: crate::ui::widgets::TypeAhead,
+    pub lang_scroll: gpui::ScrollHandle,
     pub results: Option<Result<Vec<plex::SubtitleResult>, String>>,
     pub downloading: Option<(String, String)>,
     pub generation: u64,

@@ -525,11 +525,7 @@ impl Plaivo {
             )
     }
 
-    pub fn render_settings_page(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub fn render_settings_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let category = self.settings_page;
         let body = match category {
             None => div()
@@ -610,7 +606,7 @@ impl Plaivo {
             Some(Category::Audio) => self.render_audio_settings(cx),
             Some(Category::AudioLanguage) => self.render_language_list(false, cx),
             Some(Category::SubtitleLanguage) => self.render_language_list(true, cx),
-            Some(Category::LanguageOverride) => self.render_language_override(window, cx),
+            Some(Category::LanguageOverride) => self.render_language_override(cx),
             Some(Category::PlaybackOverride) => self.render_playback_override(cx),
             Some(Category::Downloads) => self.render_download_settings(cx),
             Some(Category::Services) => self.render_services(cx),

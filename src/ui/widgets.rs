@@ -3,13 +3,13 @@ use crate::ui::home::{art_height, card_height};
 use crate::ui::theme::{self, Icon};
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, DispatchPhase, Div, ElementId,
-    FontWeight, HitboxBehavior, Hsla, Img, MouseButton, MouseDownEvent, MouseMoveEvent,
+    FontWeight, HitboxBehavior, Hsla, Img, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ObjectFit, Pixels, ScrollDelta, ScrollEvent, ScrollHandle, SharedString,
     Stateful, Svg, UniformListScrollHandle, Window, canvas, div, fill, img, point, prelude::*, px,
     rgb, size, svg,
 };
 use plaivo_core::plex::ItemKind;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -677,6 +677,7 @@ impl Plaivo {
         prefix: &'static str,
         i: Option<Icon>,
         choices: Vec<Choice>,
+        highlight: Option<usize>,
         pick: impl Fn(&mut Self, &str, &mut Context<Self>) + Copy + 'static,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -691,6 +692,7 @@ impl Plaivo {
                         d.bg(theme::tint(0.10))
                             .child(icon(Icon::Check, 20., theme::text()))
                     })
+                    .when(highlight == Some(n), |d| d.bg(theme::tint(0.12)))
                     .hover(|s| s.bg(theme::tint(0.12)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         pick(this, &id, cx);
@@ -855,9 +857,106 @@ impl Plaivo {
     }
 }
 
+#[derive(Default)]
+pub struct TypeAhead {
+    pub highlight: Option<usize>,
+    reveal: Rc<Cell<bool>>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Typed {
+    Ignored,
+    Moved,
+    Picked(usize),
+}
+
+impl TypeAhead {
+    pub fn open(&mut self, at: Option<usize>) {
+        self.highlight = at;
+        self.reveal.set(at.is_some());
+    }
+
+    pub fn key(&mut self, k: &Keystroke, labels: &[&str]) -> Typed {
+        let n = labels.len();
+        if n == 0 || k.modifiers.modified() {
+            return Typed::Ignored;
+        }
+        let to = match k.key.as_str() {
+            "enter" => {
+                return self
+                    .highlight
+                    .filter(|&i| i < n)
+                    .map_or(Typed::Moved, Typed::Picked);
+            }
+            "down" => Some(self.highlight.map_or(0, |i| (i + 1).min(n - 1))),
+            "up" => Some(self.highlight.map_or(0, |i| i.saturating_sub(1))),
+            key if key.len() == 1 && key.as_bytes()[0].is_ascii_alphabetic() => {
+                let start = self.highlight.map_or(0, |i| i + 1);
+                (0..n).map(|o| (start + o) % n).find(|&i| {
+                    labels[i]
+                        .get(..1)
+                        .is_some_and(|c| c.eq_ignore_ascii_case(key))
+                })
+            }
+            _ => return Typed::Ignored,
+        };
+        if let Some(i) = to {
+            self.highlight = Some(i);
+            self.reveal.set(true);
+        }
+        Typed::Moved
+    }
+
+    pub fn reveal_in(
+        &self,
+        viewport: &ScrollHandle,
+    ) -> impl Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static {
+        let (at, pending, viewport) = (self.highlight, self.reveal.clone(), viewport.clone());
+        move |rows, window, _| {
+            let Some(row) = at.and_then(|i| rows.get(i)).filter(|_| pending.take()) else {
+                return;
+            };
+            let view = viewport.bounds();
+            let shift = if row.top() < view.top() {
+                view.top() - row.top()
+            } else if row.bottom() > view.bottom() {
+                view.bottom() - row.bottom()
+            } else {
+                return;
+            };
+            let mut offset = viewport.offset();
+            offset.y += shift;
+            viewport.set_offset(offset);
+            window.request_animation_frame();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn type_ahead_jumps_cycles_and_picks() {
+        let labels = ["English", "Afrikaans", "Arabic", "Basque"];
+        let mut t = TypeAhead::default();
+        let mut press = |k: &'static str| t.key(&Keystroke::parse(k).unwrap(), &labels);
+        assert_eq!(press("a"), Typed::Moved);
+        assert_eq!(press("enter"), Typed::Picked(1));
+        press("a");
+        assert_eq!(press("enter"), Typed::Picked(2));
+        press("a");
+        assert_eq!(press("enter"), Typed::Picked(1));
+        press("z");
+        press("down");
+        press("down");
+        press("down");
+        assert_eq!(press("enter"), Typed::Picked(3));
+        press("up");
+        assert_eq!(press("enter"), Typed::Picked(2));
+        assert_eq!(press("ctrl-a"), Typed::Ignored);
+        assert_eq!(press("1"), Typed::Ignored);
+    }
 
     #[test]
     fn times_format_like_players_do() {

@@ -389,6 +389,7 @@ pub struct Plaivo {
     pub summary_expanded: bool,
     pub arrivals: HashMap<String, Instant>,
     pub settings_scroll: ScrollHandle,
+    pub language_keys: crate::ui::widgets::TypeAhead,
     pub license_scroll: ScrollHandle,
     pub home_scroll: ScrollHandle,
     queue: Arc<images::Queue>,
@@ -713,6 +714,7 @@ impl Plaivo {
             summary_expanded: false,
             arrivals: HashMap::new(),
             settings_scroll: ScrollHandle::new(),
+            language_keys: Default::default(),
             license_scroll: ScrollHandle::new(),
             home_scroll: ScrollHandle::new(),
             queue,
@@ -1813,6 +1815,7 @@ impl Plaivo {
             Nav::Settings(category) => {
                 if self.settings_page != category || self.page != Page::Settings {
                     self.settings_scroll = ScrollHandle::new();
+                    self.language_keys = Default::default();
                 }
                 if category == Some(Category::Libraries) {
                     self.load_sections(true, cx);

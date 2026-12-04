@@ -2188,7 +2188,13 @@ impl Server {
             encode(language)
         );
         let env: Envelope<SubtitleResults> = c.get_json(&url, Some(&self.token))?;
-        Ok(env.media_container.stream)
+        let mut results = env.media_container.stream;
+        results.sort_by(|a, b| {
+            b.perfect_match
+                .cmp(&a.perfect_match)
+                .then(b.score.unwrap_or(0.0).total_cmp(&a.score.unwrap_or(0.0)))
+        });
+        Ok(results)
     }
 
     pub fn download_subtitle(

@@ -1,12 +1,16 @@
-use crate::app::{Category, Choice, Nav, Plaivo};
+use crate::app::{Category, Choice, Nav, Page, Plaivo};
 use crate::prefs::{self, LANGUAGES, LanguagePrefs, SubtitleMode};
 use crate::settings::{SUBTITLE_COLORS, Settings};
 use crate::ui::settings::nudge;
 use crate::ui::theme::Icon;
-use crate::ui::widgets::{Step, chip, nav_row, row, section, stepper};
-use gpui::{Context, Div, FontWeight, Hsla, div, hsla, prelude::*, px, rgb};
+use crate::ui::widgets::{Step, Typed, chip, nav_row, row, section, stepper};
+use gpui::{Context, Div, FontWeight, Hsla, Keystroke, div, hsla, prelude::*, px, rgb};
 
 const PREVIEW_H: f32 = 150.;
+
+fn language_choices() -> impl Iterator<Item = (&'static str, &'static str)> {
+    std::iter::once(("", "Any")).chain(LANGUAGES.iter().map(|(name, codes)| (codes[0], *name)))
+}
 
 // Mirrors apply_sub_style: mpv drops the outline when the background box is on.
 fn subtitle_preview(s: &Settings) -> Div {
@@ -281,14 +285,55 @@ impl Plaivo {
             .child(style)
     }
 
+    pub fn language_list_open(&self) -> Option<bool> {
+        match (self.page, self.settings_page) {
+            (Page::Settings, Some(Category::AudioLanguage)) => Some(false),
+            (Page::Settings, Some(Category::SubtitleLanguage)) => Some(true),
+            _ => None,
+        }
+    }
+
+    pub fn language_list_key(
+        &mut self,
+        subtitles: bool,
+        k: &Keystroke,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let names: Vec<&str> = language_choices().map(|(_, name)| name).collect();
+        match self.language_keys.key(k, &names) {
+            Typed::Ignored => return false,
+            Typed::Moved => {}
+            Typed::Picked(i) => {
+                if let Some((code, _)) = language_choices().nth(i) {
+                    self.pick_language(subtitles, code, cx);
+                }
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    fn pick_language(&mut self, subtitles: bool, code: &str, cx: &mut Context<Self>) {
+        let code = code.to_owned();
+        self.edit_languages(
+            |p| {
+                if subtitles {
+                    p.subtitles = code
+                } else {
+                    p.audio = code
+                }
+            },
+            cx,
+        );
+    }
+
     pub fn render_language_list(&mut self, subtitles: bool, cx: &mut Context<Self>) -> Div {
         let current = if subtitles {
             &self.settings.subtitle_language
         } else {
             &self.settings.audio_language
         };
-        let choices = std::iter::once(("", "Any"))
-            .chain(LANGUAGES.iter().map(|(name, codes)| (codes[0], *name)))
+        let choices = language_choices()
             .map(|(code, name)| Choice {
                 id: code.into(),
                 label: name.into(),
@@ -301,29 +346,26 @@ impl Plaivo {
         } else {
             "audio-language"
         };
+        let rows = self.choice_list(
+            prefix,
+            None,
+            choices,
+            self.language_keys.highlight,
+            move |this, id, cx| this.pick_language(subtitles, id, cx),
+            cx,
+        );
         section(if subtitles {
             "Preferred subtitle language"
         } else {
             "Preferred audio language"
         })
-        .children(self.choice_list(
-            prefix,
-            None,
-            choices,
-            move |this, id, cx| {
-                let id = id.to_owned();
-                this.edit_languages(
-                    |p| {
-                        if subtitles {
-                            p.subtitles = id
-                        } else {
-                            p.audio = id
-                        }
-                    },
-                    cx,
-                );
-            },
-            cx,
-        ))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .on_children_prepainted(self.language_keys.reveal_in(&self.settings_scroll))
+                .children(rows),
+        )
     }
 }
