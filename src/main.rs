@@ -57,32 +57,25 @@ fn main() {
                 draw_above_child_windows: true,
                 ..Default::default()
             };
-            let window = cx
-                .open_window(options, |window, cx| {
-                    let app = cx.new(|cx| {
-                        app::Plaivo::new(window, cx, account, settings, client, queue, rx)
-                    });
-                    cx.new(|cx| ui::shell::Root::new(app, cx))
-                })
-                .expect("open window");
-            if let Some(v) = restarted_into {
-                window
-                    .update(cx, |root, _, cx| {
-                        root.app.update(cx, |app, cx| {
-                            app.toast(format!("Updated to Plaivo {v}"), cx)
-                        })
-                    })
-                    .ok();
-            }
-            if cfg!(debug_assertions)
-                && let Some(url) = std::env::args().nth(1)
-            {
-                window
-                    .update(cx, |root, _, cx| {
-                        root.app.update(cx, |app, cx| app.play_url(&url, cx))
-                    })
-                    .ok();
-            }
+            let window = cx.open_window(options, |window, cx| {
+                let app =
+                    cx.new(|cx| app::Plaivo::new(window, cx, account, settings, client, queue, rx));
+                let root = cx.new(|cx| ui::shell::Root::new(app.clone(), cx));
+                app.update(cx, |app, cx| {
+                    if let Some(v) = restarted_into {
+                        app.toast(format!("Updated to Plaivo {v}"), cx);
+                    }
+                    if cfg!(debug_assertions)
+                        && let Some(url) = std::env::args().nth(1)
+                    {
+                        app.play_url(&url, cx);
+                    }
+                });
+                root
+            });
+            cx.foreground_executor()
+                .spawn(async move { window.await.expect("open window") })
+                .detach();
             cx.activate(true);
         });
 }

@@ -725,7 +725,7 @@ impl Plaivo {
             failed: HashSet::new(),
             player: Player::default(),
         };
-        // Quit before Windows destroys the HWND; tearing down GPUI's composition target afterwards logs spurious errors.
+        // Quit instead of closing: closing would release this entity, and its on_app_quit hook (stop report, saves) would never run.
         window.on_window_should_close(cx, |_window, cx| {
             log::info!("window closed, shutting down");
             // Shutdown (stop report, mpv teardown) takes a moment; with mpv gone the window would show through.
