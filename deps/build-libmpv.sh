@@ -27,7 +27,7 @@ esac
 cd "$work"
 git clone -q --depth 1 --branch "$FFMPEG" https://github.com/FFmpeg/FFmpeg ffmpeg
 git clone -q --depth 1 --branch "$MPV" https://github.com/mpv-player/mpv mpv
-git -C mpv apply "$deps/mpv-macos-embed.patch"
+git -C mpv apply "$deps/mpv-macos-embed.patch" "$deps/mpv-speed-change-sync.patch"
 git clone -q --depth 1 --branch "$LIBPLACEBO" --recurse-submodules=3rdparty --shallow-submodules \
   https://code.videolan.org/videolan/libplacebo.git libplacebo
 

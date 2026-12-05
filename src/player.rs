@@ -382,8 +382,7 @@ impl Plaivo {
             // Default lanczos upscaling was ~30% GPU for 1080p on an M4 Air; hermite ~16%, softer but no ringing.
             ("scale", "hermite"),
             ("target-colorspace-hint", "yes"),
-            // Audio queued at the old speed is timed at the new one, so a speed change shifts video by up to this much (default 0.2s ≈ 5 frames).
-            ("audio-buffer", "0.05"),
+            ("af", "scaletempo2"),
             ("idle", "yes"),
             ("keep-open", "no"),
             ("osd-level", "0"),

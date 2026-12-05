@@ -1,0 +1,100 @@
+diff --git a/player/audio.c b/player/audio.c
+index 553873b6e1..b9625b5f65 100644
+--- a/player/audio.c
++++ b/player/audio.c
+@@ -193,10 +193,32 @@ void audio_update_volume(struct MPContext *mpctx)
+     ao_set_gain(ao_c->ao, gain);
+ }
+ 
++// Audio queued before the last speed change plays first, at the old speed.
++static double ao_delay_to_pts(struct MPContext *mpctx, double delay)
++{
++    struct ao_chain *ao_c = mpctx->ao_chain;
++    double before = MPMAX(0, delay - ao_c->secs_written_since_speed_change);
++    return (delay - before) * mpctx->audio_speed +
++           before * ao_c->speed_before_change;
++}
++
++double ao_delay_pts(struct MPContext *mpctx)
++{
++    return ao_delay_to_pts(mpctx, ao_get_delay(mpctx->ao));
++}
++
+ // Call this if opts->playback_speed or mpctx->speed_factor_* change.
+ void update_playback_speed(struct MPContext *mpctx)
+ {
+-    mpctx->audio_speed = mpctx->opts->playback_speed * mpctx->speed_factor_a;
++    double audio_speed = mpctx->opts->playback_speed * mpctx->speed_factor_a;
++    struct ao_chain *ao_c = mpctx->ao_chain;
++    if (ao_c && mpctx->ao && audio_speed != mpctx->audio_speed) {
++        double delay = ao_get_delay(mpctx->ao);
++        if (delay > 0)
++            ao_c->speed_before_change = ao_delay_to_pts(mpctx, delay) / delay;
++        ao_c->secs_written_since_speed_change = 0;
++    }
++    mpctx->audio_speed = audio_speed;
+     mpctx->video_speed = mpctx->opts->playback_speed * mpctx->speed_factor_v;
+ 
+     update_speed_filters(mpctx);
+@@ -225,6 +247,8 @@ static void ao_chain_reset_state(struct ao_chain *ao_c)
+     ao_c->untimed_throttle = false;
+     ao_c->underrun = false;
+     ao_c->delaying_audio_start = false;
++    ao_c->speed_before_change = ao_c->mpctx->audio_speed;
++    ao_c->secs_written_since_speed_change = 0;
+ }
+ 
+ void reset_audio_state(struct MPContext *mpctx)
+@@ -662,7 +686,7 @@ double playing_audio_pts(struct MPContext *mpctx)
+     double pts = written_audio_pts(mpctx);
+     if (pts == MP_NOPTS_VALUE || !mpctx->ao)
+         return pts;
+-    return pts - mpctx->audio_speed * ao_get_delay(mpctx->ao);
++    return pts - ao_delay_pts(mpctx);
+ }
+ 
+ // This garbage is needed for untimed AOs. These consume audio infinitely fast,
+@@ -756,6 +780,8 @@ static void ao_process(struct mp_filter *f)
+         double real_samplerate = mp_aframe_get_rate(af) / mpctx->audio_speed;
+         if (mpctx->video_status != STATUS_EOF)
+             mpctx->delay += samples / real_samplerate;
++        ao_c->secs_written_since_speed_change +=
++            samples / (double)mp_aframe_get_rate(af);
+         ao_c->last_out_pts = mp_aframe_end_pts(af);
+         update_throttle(mpctx);
+ 
+diff --git a/player/core.h b/player/core.h
+index f0124c7fe1..afc8418db0 100644
+--- a/player/core.h
++++ b/player/core.h
+@@ -208,6 +208,9 @@ struct ao_chain {
+ 
+     bool delaying_audio_start;
+ 
++    double speed_before_change;
++    double secs_written_since_speed_change;
++
+     struct track *track;
+     struct mp_pin *filter_src;
+     struct mp_pin *dec_src;
+@@ -516,6 +519,7 @@ void uninit_audio_decoder(struct MPContext *mpctx);
+ void reinit_audio_decoder(struct MPContext *mpctx);
+ int reinit_audio_filters(struct MPContext *mpctx);
+ double playing_audio_pts(struct MPContext *mpctx);
++double ao_delay_pts(struct MPContext *mpctx);
+ void fill_audio_out_buffers(struct MPContext *mpctx);
+ double written_audio_pts(struct MPContext *mpctx);
+ void clear_audio_output_buffers(struct MPContext *mpctx);
+diff --git a/player/video.c b/player/video.c
+index a4fb7e6358..ac12e259c4 100644
+--- a/player/video.c
++++ b/player/video.c
+@@ -655,7 +655,7 @@ static void update_avsync_before_frame(struct MPContext *mpctx)
+     } else if (mpctx->display_sync_active || vo->opts->video_sync == VS_NONE) {
+         // don't touch the timing
+     } else if (mpctx->audio_status == STATUS_PLAYING && !ao_untimed(mpctx->ao)) {
+-        double buffered_audio = ao_get_delay(mpctx->ao);
++        double buffered_audio = ao_delay_pts(mpctx) / mpctx->video_speed;
+ 
+         double predicted = mpctx->delay / mpctx->video_speed +
+                            mpctx->time_frame;
