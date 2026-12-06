@@ -264,7 +264,6 @@ impl Plaivo {
         let hover = self.view.timeline_hover;
         let fullscreen = window.is_fullscreen();
         let entity = cx.entity();
-        let wake = cx.listener(|this, _: &MouseMoveEvent, _, cx| this.wake_controls(cx));
         let background = div()
             .id("video")
             .absolute()
@@ -392,7 +391,10 @@ impl Plaivo {
             .id("player")
             .size_full()
             .relative()
-            .on_mouse_move(wake)
+            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| this.wake_controls(cx)))
+            .capture_any_mouse_down(
+                cx.listener(|this, _: &MouseDownEvent, _, cx| this.wake_controls(cx)),
+            )
             .child(background)
             .children(spinner);
         if hide {
