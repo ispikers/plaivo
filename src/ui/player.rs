@@ -392,9 +392,11 @@ impl Plaivo {
             .size_full()
             .relative()
             .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| this.wake_controls(cx)))
-            .capture_any_mouse_down(
-                cx.listener(|this, _: &MouseDownEvent, _, cx| this.wake_controls(cx)),
-            )
+            .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                if this.controls_shown() {
+                    this.wake_controls(cx);
+                }
+            }))
             .child(background)
             .children(spinner);
         if hide {
