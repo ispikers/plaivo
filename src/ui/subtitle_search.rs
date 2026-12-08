@@ -148,7 +148,7 @@ impl Plaivo {
                         if let Some(part) = this.player.media.part.first_mut() {
                             part.stream.push(st.clone());
                         }
-                        this.add_external_subtitle(url, st.display_title.clone(), st.language_code.clone());
+                        this.add_external_subtitle(url, st.display_title.clone(), st.language_code);
                         if this.player.panel == Some(Panel::SubtitleSearch) {
                             this.player.panel = None;
                         }

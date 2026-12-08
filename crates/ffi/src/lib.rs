@@ -2683,7 +2683,7 @@ mod tests {
         core.tracked
             .lock()
             .unwrap()
-            .insert(id.clone(), (episode, None));
+            .insert(id, (episode, None));
         core.account.lock().unwrap().token = Some("t".into());
         core.settings.lock().unwrap().home_server = "p1".into();
         let sam = super::PlexUser {

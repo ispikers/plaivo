@@ -761,7 +761,7 @@ mod tests {
         assert_eq!(bebop.and_then(|m| m.mal), Some(1));
         let meta: Meta = store::read_json(&mappings.meta_path()).unwrap();
         println!("etag: {:?}", meta.etag);
-        let mut again = Mappings::new(dir.clone());
+        let mut again = Mappings::new(dir);
         assert!(
             again
                 .load(meta.checked + REFRESH_SECS + RETRY_SECS)

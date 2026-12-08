@@ -512,7 +512,7 @@ impl Plaivo {
                 })
         };
         let volume = {
-            let e2 = entity.clone();
+            let e2 = entity;
             let level = if self.player.muted {
                 0.
             } else {

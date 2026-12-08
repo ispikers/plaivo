@@ -47,6 +47,7 @@ unnecessary_wraps = "allow"
 unreadable_literal = "allow"
 unused_self = "allow"
 wildcard_imports = "allow"
+redundant_clone = "warn"
 undocumented_unsafe_blocks = "warn"
 
 [package]

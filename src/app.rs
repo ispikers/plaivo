@@ -1588,7 +1588,7 @@ impl Plaivo {
                     }
                     let previous = this.account.servers.iter().find(|s| s.id == id).cloned();
                     if !ok && previous.is_none() {
-                        this.offline_servers.push((id.clone(), name.clone()));
+                        this.offline_servers.push((id.clone(), name));
                     }
                     let Some(probe) = &mut this.probe else { return };
                     probe.2 |= ok;

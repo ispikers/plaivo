@@ -1088,7 +1088,7 @@ impl Inner {
                     log::debug!("{} offline progress for {} not sent: {e}", srv.name, p.key);
                     failed = true;
                     if !matches!(e, ureq::Error::StatusCode(_)) {
-                        down.insert(srv.id.clone());
+                        down.insert(srv.id);
                     }
                 }
             }

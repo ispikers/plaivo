@@ -399,7 +399,7 @@ pub fn scrollbar(handle: &ScrollHandle) -> impl IntoElement {
                     cx.defer(move |_| start_glide(&wheel, before, notch));
                 }
             });
-            let down = handle.clone();
+            let down = handle;
             window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble
                     || e.button != MouseButton::Left

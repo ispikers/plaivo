@@ -1162,7 +1162,7 @@ fn files_that_cannot_be_read_are_never_overwritten() {
 #[test]
 fn removed_servers_stop_downloading_and_empty_keys_never_purge_the_server() {
     let data = Arc::new(bytes(1 << 20));
-    let (srv, _) = fake_plex(data.clone(), false, true);
+    let (srv, _) = fake_plex(data, false, true);
     let root = temp("servers");
     let d = engine(&root, plenty);
     d.enqueue(&srv, &ep("101"));

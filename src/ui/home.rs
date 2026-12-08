@@ -729,7 +729,7 @@ impl Plaivo {
                                         div()
                                             .text_size(px(22.))
                                             .line_height(px(22.))
-                                            .child(title.clone()),
+                                            .child(title),
                                     )
                                     .when(!source.is_empty(), |d| {
                                         // 1px lifts the smaller font onto the title's baseline.

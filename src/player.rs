@@ -853,7 +853,7 @@ impl Plaivo {
             move || {
                 let bytes = match (local, url) {
                     (Some(file), _) => std::fs::read(file).map_err(|e| e.to_string()),
-                    (None, Some(url)) => c.fetch(&url).map_err(|e| e.clone()),
+                    (None, Some(url)) => c.fetch(&url),
                     (None, None) => Err("no poster url".into()),
                 };
                 bytes
