@@ -53,8 +53,7 @@ fn build(release: bool) -> anyhow::Result<PathBuf> {
         .args(release.then_some("--release"))
         .current_dir(root()))?;
     Ok(std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root().join("target"))
+        .map_or_else(|| root().join("target"), PathBuf::from)
         .join(if release { "release" } else { "debug" }))
 }
 

@@ -1107,7 +1107,9 @@ impl Plaivo {
                 .filter(|(h, source)| titles.insert((h.hub.title.as_str(), *source)))
                 .filter_map(|(h, source)| {
                     let mut row = rows(find(&h.server)?, std::slice::from_ref(&h.hub), &prefs);
-                    row.iter_mut().for_each(|r| r.source = source.to_string());
+                    for r in &mut row {
+                        r.source = source.to_string();
+                    }
                     Some(row)
                 })
                 .flatten()
@@ -1371,7 +1373,7 @@ impl Plaivo {
                 .extras()
                 .iter()
                 .map(|x| Card {
-                    subtitle: x.duration.map(plex::fmt_duration).unwrap_or_default(),
+                    subtitle: x.duration.map_or_default(plex::fmt_duration),
                     ..card(&srv, x, true, &prefs)
                 })
                 .collect(),
@@ -1572,7 +1574,7 @@ impl Plaivo {
         let srv = self.server(&server_id)?;
         match action {
             Action::MarkWatched | Action::MarkUnwatched => {
-                srv.set_watched(&self.client, &key, action == Action::MarkWatched)?
+                srv.set_watched(&self.client, &key, action == Action::MarkWatched)?;
             }
             Action::ClearProgress => srv.remove_from_continue_watching(&self.client, &key)?,
             Action::AddToWatchlist | Action::RemoveFromWatchlist => {
@@ -1589,7 +1591,7 @@ impl Plaivo {
                     &token,
                     it.plex_guid().ok_or("This title has no Plex ID")?,
                     on,
-                )?
+                )?;
             }
             Action::FromStart
             | Action::Trailer
@@ -1658,7 +1660,7 @@ impl Plaivo {
             .map(|q| QualityOption {
                 kbps: q.kbps,
                 label: q.label.into(),
-                bitrate: fmt_bitrate(q.kbps as u64),
+                bitrate: fmt_bitrate(u64::from(q.kbps)),
             })
             .collect()
     }
@@ -1740,16 +1742,13 @@ impl Plaivo {
                 burns: st.subtitle_file(true).is_none(),
             })
             .collect();
-        let transcode_label = transcode
-            .as_ref()
-            .map(|t| {
-                format!(
-                    "{} · {}",
-                    t.quality.label,
-                    fmt_bitrate(t.quality.kbps as u64)
-                )
-            })
-            .unwrap_or_default();
+        let transcode_label = transcode.as_ref().map_or_default(|t| {
+            format!(
+                "{} · {}",
+                t.quality.label,
+                fmt_bitrate(u64::from(t.quality.kbps))
+            )
+        });
         let file = part
             .file
             .rsplit(['/', '\\'])
@@ -2393,8 +2392,7 @@ impl Plaivo {
         let file = local
             .file
             .file_name()
-            .map(|f| f.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|f| f.to_string_lossy().into_owned());
         log::info!("playing {key} from the downloaded file");
         let (rules, quality_kbps) = {
             let s = self.settings.lock().unwrap();
@@ -2475,27 +2473,20 @@ impl Plaivo {
             show_key: (it.kind == ItemKind::Episode && !it.grandparent_rating_key.is_empty())
                 .then(|| it.grandparent_rating_key.clone()),
             file,
-            container: media.map(|m| m.container.clone()).unwrap_or_default(),
+            container: media.map_or_default(|m| m.container.clone()),
             bitrate_kbps: media.and_then(|m| m.bitrate).unwrap_or(0),
             source: join(&[
-                media
-                    .and_then(|m| m.bitrate)
-                    .map(fmt_bitrate)
-                    .unwrap_or_default(),
-                media
-                    .map(|m| plex::fmt_resolution(&m.video_resolution))
-                    .unwrap_or_default(),
+                media.and_then(|m| m.bitrate).map_or_default(fmt_bitrate),
+                media.map_or_default(|m| plex::fmt_resolution(&m.video_resolution)),
             ]),
             transcode_session,
             transcode_label,
-            audio_streams: media
-                .map(|m| {
-                    m.audio_streams()
-                        .enumerate()
-                        .map(|(i, s)| s.track_label(i))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            audio_streams: media.map_or_default(|m| {
+                m.audio_streams()
+                    .enumerate()
+                    .map(|(i, s)| s.track_label(i))
+                    .collect()
+            }),
             transcode_audio: None,
             subtitle_streams: Vec::new(),
             burned_subtitle: None,
@@ -2602,8 +2593,7 @@ pub fn rust_licenses() -> Vec<RustLicense> {
 pub fn rust_license_text(index: u32) -> String {
     licenses::LICENSES
         .get(index as usize)
-        .map(|l| l.parts().collect::<Vec<_>>().join("\n\n"))
-        .unwrap_or_default()
+        .map_or_default(|l| l.parts().collect::<Vec<_>>().join("\n\n"))
 }
 
 #[cfg(test)]

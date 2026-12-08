@@ -53,7 +53,7 @@ impl Plaivo {
                                 .hover(|s| s.bg(theme::tint(0.12)))
                                 .child(icon(Icon::ChevronRight, 22., theme::muted()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.navigate(Nav::Licenses(Some(i)), true, cx)
+                                    this.navigate(Nav::Licenses(Some(i)), true, cx);
                                 })),
                         )
                     })

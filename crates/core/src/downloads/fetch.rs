@@ -68,7 +68,7 @@ pub(crate) fn fetch(
     free_space: fn(&Path) -> Option<u64>,
     mut tick: impl FnMut(u64, u64) -> bool,
 ) -> Result<u64, Fail> {
-    let have = std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+    let have = std::fs::metadata(part).map_or(0, |m| m.len());
     let resp = request(agent, url, have).map_err(|e| Fail::Net(e.to_string()))?;
     match resp.status().as_u16() {
         200 | 206 => {}
@@ -149,7 +149,7 @@ pub(crate) fn free_space(dir: &Path) -> Option<u64> {
     let ok = unsafe {
         GetDiskFreeSpaceExW(
             wide.as_ptr(),
-            &mut available,
+            &raw mut available,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
         )

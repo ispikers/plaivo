@@ -27,7 +27,7 @@ const NOTIFY_EVERY: Duration = Duration::from_millis(250);
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(16);
 const REPLAY_DELAY: Duration = Duration::from_secs(30);
-const MAX_REPLAY_DELAY: Duration = Duration::from_secs(900);
+const MAX_REPLAY_DELAY: Duration = Duration::from_mins(15);
 const PRUNE_DELAY: Duration = Duration::from_secs(3);
 const PURGE_RETRY: Duration = Duration::from_secs(60);
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
@@ -225,8 +225,7 @@ fn parent_keys(it: &Item) -> Vec<String> {
 fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+        .map_or(0, |d| d.as_secs())
 }
 
 fn delete_dir(dir: &Path) -> bool {
@@ -335,8 +334,7 @@ impl Downloads {
                     &root.join(safe(&e.server)).join(safe(&e.key)),
                     &e.file,
                 ))
-                .map(|m| m.len())
-                .unwrap_or(0);
+                .map_or(0, |m| m.len());
             }
         }
         let progress = store::try_read_json::<Vec<Pending>>(&root.join(PROGRESS));
@@ -520,12 +518,11 @@ impl Downloads {
                 .items
                 .get(&e.id())
                 .and_then(original)
-                .map(|(_, part)| {
+                .map_or_default(|(_, part)| {
                     subtitles(part)
                         .map(|(name, st)| (dir.join(name), st.clone()))
                         .collect()
-                })
-                .unwrap_or_default();
+                });
             (dir.join(&e.file), subs)
         };
         Some(Local {
@@ -626,7 +623,11 @@ impl Downloads {
 impl Drop for Downloads {
     fn drop(&mut self) {
         {
-            let _disk = self.inner.disk.lock().unwrap_or_else(|e| e.into_inner());
+            let _disk = self
+                .inner
+                .disk
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             self.inner.lock().shutdown = true;
         }
         self.inner.abort.store(true, Ordering::Relaxed);
@@ -643,7 +644,9 @@ impl Drop for Downloads {
 
 impl Inner {
     fn lock(&self) -> MutexGuard<'_, Shared> {
-        self.shared.lock().unwrap_or_else(|e| e.into_inner())
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn dir(&self, server: &str, key: &str) -> PathBuf {
@@ -669,7 +672,10 @@ impl Inner {
 
     // Snapshots under `shared` but writes outside it, so a slow disk never blocks render; `disk` keeps writes in order.
     fn flush(&self) {
-        let _disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
+        let _disk = self
+            .disk
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (entries, pending) = {
             let mut g = self.lock();
             let s = &mut *g;
@@ -723,7 +729,7 @@ impl Inner {
                     s = self
                         .wake
                         .wait_timeout(s, next)
-                        .unwrap_or_else(|e| e.into_inner())
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .0;
                 }
             };
@@ -809,7 +815,7 @@ impl Inner {
         drop(
             self.wake
                 .wait_timeout_while(s, d, |s| !s.shutdown && !self.abort.load(Ordering::Relaxed))
-                .unwrap_or_else(|e| e.into_inner()),
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
         !self.abort.load(Ordering::Relaxed)
     }

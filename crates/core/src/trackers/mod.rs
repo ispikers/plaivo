@@ -23,7 +23,7 @@ const ACCOUNTS_FILE: &str = "trackers.json";
 const QUEUE_FILE: &str = "tracker-queue.json";
 const QUEUE_MAX: usize = 50;
 const RETRY_MIN: Duration = Duration::from_secs(60);
-const RETRY_MAX: Duration = Duration::from_secs(30 * 60);
+const RETRY_MAX: Duration = Duration::from_mins(30);
 
 fn env(v: Option<&'static str>) -> Option<&'static str> {
     v.filter(|s| !s.trim().is_empty())
@@ -347,7 +347,7 @@ fn jobs(
                     service: Service::Trakt,
                     media: media.clone(),
                     pct,
-                }))
+                }));
             }
             Action::Trakt(a, pct) => out.push(Job::Scrobble(a, media.clone(), pct)),
             Action::Watched(pct) => out.extend(
@@ -610,8 +610,7 @@ impl Trackers {
             let actions = s
                 .session
                 .as_mut()
-                .map(|x| x.step(state, pct, realtime))
-                .unwrap_or_default();
+                .map_or_default(|x| x.step(state, pct, realtime));
             out.extend(jobs(
                 actions,
                 media,
@@ -630,11 +629,15 @@ impl Trackers {
 
 impl Inner {
     fn lock(&self) -> MutexGuard<'_, Shared> {
-        self.shared.lock().unwrap_or_else(|e| e.into_inner())
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn queue(&self) -> MutexGuard<'_, Queue> {
-        self.queue.lock().unwrap_or_else(|e| e.into_inner())
+        self.queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn drain(&self, mut write: impl FnMut(&Write) -> Outcome) -> bool {

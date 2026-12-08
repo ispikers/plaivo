@@ -250,7 +250,7 @@ impl Plaivo {
                             }
                         },
                         cx,
-                    )
+                    );
                 }
             };
             let remove = move |this: &mut Self,
@@ -265,7 +265,7 @@ impl Plaivo {
                         }
                     },
                     cx,
-                )
+                );
             };
             div()
                 .h(px(44.))
@@ -353,7 +353,7 @@ impl Plaivo {
                                         r.bg(theme::tint(0.08))
                                     })
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.edit_rule(|d| add_language(d, kind, code), cx)
+                                        this.edit_rule(|d| add_language(d, kind, code), cx);
                                     }))
                             },
                         )),
@@ -399,7 +399,7 @@ impl Plaivo {
                                 d.add_scroll = ScrollHandle::new();
                             },
                             cx,
-                        )
+                        );
                     })),
                 ),
             )

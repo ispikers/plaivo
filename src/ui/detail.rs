@@ -224,7 +224,7 @@ impl Plaivo {
                             Some(k) => {
                                 let nav = Nav::Detail(server.to_string(), k, None);
                                 b.on_click(cx.listener(move |this, _, _, cx| {
-                                    this.open_episode(nav.clone(), cx)
+                                    this.open_episode(nav.clone(), cx);
                                 }))
                             }
                             None => b.opacity(0.35).cursor_default(),
@@ -394,7 +394,7 @@ impl Plaivo {
                 action("more", Icon::MoreVert, "More").on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                        this.open_item_menu(s.clone(), menu_key.clone(), ev.position, cx)
+                        this.open_item_menu(s.clone(), menu_key.clone(), ev.position, cx);
                     }),
                 )
             })
@@ -507,7 +507,7 @@ impl Plaivo {
                                             .no_context_menu()
                                             .hover(|s| s.text_color(theme::text()))
                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.navigate(nav.clone(), true, cx)
+                                                this.navigate(nav.clone(), true, cx);
                                             }))
                                     }),
                             ),
@@ -745,7 +745,7 @@ impl Plaivo {
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                     let (server, key) = page_menu.clone();
-                    this.open_item_menu(server, key, ev.position, cx)
+                    this.open_item_menu(server, key, ev.position, cx);
                 }),
             )
             .child(
@@ -841,11 +841,9 @@ impl Plaivo {
             .gap(px(12.))
             .cursor_pointer()
             .hover(|s| s.bg(theme::surface()))
-            .on_click(
-                cx.listener(move |this, _, _, cx| {
-                    this.play(server.to_string(), key.to_string(), cx)
-                }),
-            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.play(server.to_string(), key.to_string(), cx);
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -855,7 +853,7 @@ impl Plaivo {
                         menu_key.to_string(),
                         ev.position,
                         cx,
-                    )
+                    );
                 }),
             )
             .child(

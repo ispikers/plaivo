@@ -144,13 +144,15 @@ fn wait(
 fn soak(peers: &mut [&mut Peer], ms: u64) {
     let start = Instant::now();
     while start.elapsed() < Duration::from_millis(ms) {
-        peers.iter_mut().for_each(|p| p.pump());
+        for p in peers.iter_mut() {
+            p.pump();
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
 }
 
 #[test]
-#[ignore]
+#[ignore = "connects to the public Watch Together relay"]
 fn two_clients_sync_on_the_public_relay() {
     let started = Instant::now();
     assert_eq!(super::relays::fetch_list().unwrap(), Relays::public().list);

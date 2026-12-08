@@ -40,7 +40,7 @@ pub(super) fn snapshot_request(id: u64, token: &str) -> Request {
 }
 
 fn uint(v: &Value) -> u32 {
-    v.as_u64().map_or(0, |n| n.min(u32::MAX as u64) as u32)
+    v.as_u64().map_or(0, |n| n.min(u64::from(u32::MAX)) as u32)
 }
 
 pub(super) fn parse_snapshot(v: &Value) -> Option<Snapshot> {

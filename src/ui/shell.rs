@@ -44,14 +44,14 @@ impl EventEmitter<MiniTick> for Plaivo {}
 
 impl Root {
     pub fn new(app: Entity<Plaivo>, cx: &mut Context<Self>) -> Self {
-        let _subs = [
+        let subs = [
             cx.subscribe(&app, |_, _, _: &MiniTick, cx| cx.notify()),
             cx.observe(&app, |this, _, _| this.page_dirty = true),
         ];
         Self {
             app,
             page_dirty: false,
-            _subs,
+            _subs: subs,
         }
     }
 
@@ -69,7 +69,7 @@ impl Root {
                 app.wake_controls(cx);
                 f(app, window, cx);
                 cx.notify();
-            })
+            });
         }
     }
 }
@@ -111,7 +111,7 @@ impl Render for Root {
             .text_color(theme::text())
             .text_size(px(14.))
             .track_focus(&focus)
-            .when_some(context, |d, c| d.key_context(c))
+            .when_some(context, gpui::InteractiveElement::key_context)
             .on_key_down(cx.listener(Self::on_app(Plaivo::on_key)))
             .on_key_up(cx.listener(Self::on_app(Plaivo::on_key_up)))
             .on_action(cx.listener(Self::on_app(Plaivo::cancel)))
@@ -123,37 +123,37 @@ impl Render for Root {
                     cx.listener(Self::player::<TogglePause>(|app, _, _| app.toggle_pause())),
                 )
                 .on_action(cx.listener(Self::player::<SeekBack>(|app, _, _| {
-                    app.seek_by(-app.seek_step(false))
+                    app.seek_by(-app.seek_step(false));
                 })))
                 .on_action(cx.listener(Self::player::<SeekForward>(|app, _, _| {
-                    app.seek_by(app.seek_step(false))
+                    app.seek_by(app.seek_step(false));
                 })))
                 .on_action(cx.listener(Self::player::<SeekBackLarge>(|app, _, _| {
-                    app.seek_by(-app.seek_step(true))
+                    app.seek_by(-app.seek_step(true));
                 })))
                 .on_action(cx.listener(Self::player::<SeekForwardLarge>(|app, _, _| {
-                    app.seek_by(app.seek_step(true))
+                    app.seek_by(app.seek_step(true));
                 })))
                 .on_action(cx.listener(Self::player::<VolumeUp>(|app, _, cx| {
-                    app.nudge_volume(5., cx)
+                    app.nudge_volume(5., cx);
                 })))
                 .on_action(cx.listener(Self::player::<VolumeDown>(|app, _, cx| {
-                    app.nudge_volume(-5., cx)
+                    app.nudge_volume(-5., cx);
                 })))
                 .on_action(
                     cx.listener(Self::player::<ToggleMute>(|app, _, cx| app.toggle_mute(cx))),
                 )
                 .on_action(cx.listener(Self::player::<SkipMarker>(|app, _, _| app.skip_marker())))
                 .on_action(cx.listener(Self::player::<NextItem>(|app, _, cx| {
-                    app.play_neighbor(1, cx)
+                    app.play_neighbor(1, cx);
                 })))
                 .on_action(cx.listener(Self::player::<PreviousItem>(|app, _, cx| {
-                    app.play_neighbor(-1, cx)
+                    app.play_neighbor(-1, cx);
                 })))
             })
             .when(page == Page::Logs, |d| {
                 d.on_action(cx.listener(Self::on_app(|app, _: &input::Copy, _, cx| {
-                    app.copy_logs(cx)
+                    app.copy_logs(cx);
                 })))
                 .on_action(cx.listener(Self::on_app(
                     |app, _: &input::SelectAll, _, cx| {
@@ -168,7 +168,7 @@ impl Render for Root {
                     if !matches!(app.page, Page::Splash | Page::Auth) {
                         app.open_from_player(Nav::Settings(None), cx);
                     }
-                })
+                });
             }))
             .on_action(cx.listener(Self::on_app(
                 |app, _: &menu::ToggleFullScreen, window, cx| {
@@ -191,7 +191,7 @@ impl Render for Root {
             .child(
                 canvas(
                     |_, _, _| {},
-                    |_, _, window, _| window.on_mouse_event(mouse_nav),
+                    |_, (), window, _| window.on_mouse_event(mouse_nav),
                 )
                 .absolute(),
             )
@@ -205,10 +205,10 @@ fn mouse_nav(ev: &MouseDownEvent, phase: DispatchPhase, window: &mut Window, cx:
     }
     match ev.button {
         MouseButton::Navigate(NavigationDirection::Back) => {
-            window.dispatch_action(keymap::GoBack.boxed_clone(), cx)
+            window.dispatch_action(keymap::GoBack.boxed_clone(), cx);
         }
         MouseButton::Navigate(NavigationDirection::Forward) => {
-            window.dispatch_action(keymap::GoForward.boxed_clone(), cx)
+            window.dispatch_action(keymap::GoForward.boxed_clone(), cx);
         }
         _ => {}
     }
@@ -231,7 +231,7 @@ impl Render for Plaivo {
         };
         div()
             .size_full()
-            .when_some(background, |d, bg| d.bg(bg))
+            .when_some(background, gpui::Styled::bg)
             .child(content)
     }
 }
@@ -283,9 +283,9 @@ impl Plaivo {
 
     fn seek_step(&self, large: bool) -> f64 {
         if large {
-            self.settings.seek_large as f64
+            f64::from(self.settings.seek_large)
         } else {
-            self.settings.seek_small as f64
+            f64::from(self.settings.seek_small)
         }
     }
 
@@ -550,7 +550,7 @@ impl Plaivo {
                         selected,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.navigate(Nav::Library(server.clone(), key.clone()), true, cx)
+                        this.navigate(Nav::Library(server.clone(), key.clone()), true, cx);
                     })),
                 );
                 n += 1;
@@ -914,13 +914,13 @@ impl Plaivo {
             Some(Icon::Server),
             self.home_server_choices(),
             None,
-            |this, id, cx| this.pick_home_server(id, cx),
+            super::super::app::Plaivo::pick_home_server,
             cx,
         )
     }
 
     pub fn home_server_choices(&self) -> Vec<Choice> {
-        let home = self.home_server().map(|s| s.id).unwrap_or_default();
+        let home = self.home_server().map_or_default(|s| s.id);
         self.servers
             .iter()
             .map(|s| {

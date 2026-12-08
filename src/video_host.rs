@@ -55,7 +55,7 @@ mod imp {
                     hbrBackground: GetStockObject(BLACK_BRUSH) as HBRUSH,
                     ..std::mem::zeroed()
                 };
-                RegisterClassW(&wc);
+                RegisterClassW(&raw const wc);
                 // Without WS_CLIPCHILDREN a paused mpv re-renders its frame continuously (~30% of a core).
                 let host = CreateWindowExW(
                     WS_EX_NOPARENTNOTIFY,
@@ -139,7 +139,7 @@ mod imp {
             bottom: 0,
         };
         // SAFETY: app is GPUI's live window and rc is a valid RECT.
-        unsafe { GetClientRect(app, &mut rc) };
+        unsafe { GetClientRect(app, &raw mut rc) };
         let (x, y, w, h) = match *REGION.lock().unwrap() {
             None => (0, 0, rc.right, rc.bottom),
             Some(r) => {

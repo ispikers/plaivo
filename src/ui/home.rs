@@ -117,7 +117,7 @@ impl Plaivo {
                             d.child(
                                 pill("offline", "Downloads", Some(Icon::Download), false).on_click(
                                     cx.listener(|this, _, _, cx| {
-                                        this.navigate(crate::app::Nav::Downloads(None), true, cx)
+                                        this.navigate(crate::app::Nav::Downloads(None), true, cx);
                                     }),
                                 ),
                             )
@@ -293,19 +293,19 @@ impl Plaivo {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _, _| {
-                    this.view.hero_drag = Some(f32::from(ev.position.x))
+                    this.view.hero_drag = Some(f32::from(ev.position.x));
                 }),
             )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseUpEvent, _, cx| {
-                    this.hero_release(f32::from(ev.position.x), cx)
+                    this.hero_release(f32::from(ev.position.x), cx);
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseUpEvent, _, cx| {
-                    this.hero_release(f32::from(ev.position.x), cx)
+                    this.hero_release(f32::from(ev.position.x), cx);
                 }),
             )
             .child(
@@ -388,7 +388,7 @@ impl Plaivo {
                                             play_key.0.to_string(),
                                             play_key.1.to_string(),
                                             cx,
-                                        )
+                                        );
                                     })),
                             )
                             .child(
@@ -755,7 +755,7 @@ impl Plaivo {
                             .when_some(nav, |d, nav| {
                                 d.cursor_pointer()
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.navigate(nav.clone(), true, cx)
+                                        this.navigate(nav.clone(), true, cx);
                                     }))
                             }),
                     ),

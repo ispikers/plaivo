@@ -38,20 +38,16 @@ pub fn summary(it: &Item, in_library: bool) -> Summary {
         if it.kind == ItemKind::Episode {
             it.originally_available_at.clone()
         } else {
-            it.year.map(|y| y.to_string()).unwrap_or_default()
+            it.year.map_or_default(|y| y.to_string())
         },
         it.content_rating.clone(),
         it.duration
             .filter(|_| it.kind != ItemKind::Show)
-            .map(plex::fmt_duration)
-            .unwrap_or_default(),
+            .map_or_default(plex::fmt_duration),
         it.child_count
             .filter(|_| it.kind == ItemKind::Show)
-            .map(|n| format!("{n} season{}", if n == 1 { "" } else { "s" }))
-            .unwrap_or_default(),
-        media
-            .map(|m| plex::fmt_resolution(&m.video_resolution))
-            .unwrap_or_default(),
+            .map_or_default(|n| format!("{n} season{}", if n == 1 { "" } else { "s" })),
+        media.map_or_default(|m| plex::fmt_resolution(&m.video_resolution)),
         media
             .map(|m| m.video_dynamic_range.clone())
             .filter(|r| r != "SDR")
@@ -275,7 +271,7 @@ mod tests {
             ep("b1", 2),
             ep("sp2", 0),
         ];
-        let keys = |k| neighbours(&eps, k).map(|n| n.unwrap_or_default());
+        let keys = |k| neighbours(&eps, k).map(std::option::Option::unwrap_or_default);
         assert_eq!(keys("a1"), ["", "a2"]);
         assert_eq!(keys("a2"), ["a1", "b1"]);
         assert_eq!(keys("b1"), ["a2", ""]);

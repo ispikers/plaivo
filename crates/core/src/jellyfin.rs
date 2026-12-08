@@ -274,12 +274,12 @@ impl Source {
             bitrate: self.bitrate.map(|b| b / 1000),
             height: video.and_then(|v| v.height),
             container: self.container,
-            video_codec: video.map(|v| v.codec.clone()).unwrap_or_default(),
-            video_resolution: video
-                .map(|v| resolution(v.width.unwrap_or(0), v.height.unwrap_or(0)).to_owned())
-                .unwrap_or_default(),
-            video_dynamic_range: video.map(dynamic_range).unwrap_or_default(),
-            audio_codec: audio.map(|a| a.codec.clone()).unwrap_or_default(),
+            video_codec: video.map_or_default(|v| v.codec.clone()),
+            video_resolution: video.map_or_default(|v| {
+                resolution(v.width.unwrap_or(0), v.height.unwrap_or(0)).to_owned()
+            }),
+            video_dynamic_range: video.map_or_default(dynamic_range),
+            audio_codec: audio.map_or_default(|a| a.codec.clone()),
             audio_channels: audio.and_then(|a| a.channels),
             part: vec![Part {
                 id: None,
@@ -309,13 +309,11 @@ impl Dto {
         let backdrop = self
             .backdrop_image_tags
             .first()
-            .map(|t| image(&self.id, "Backdrop/0", t))
-            .unwrap_or_default();
+            .map_or_default(|t| image(&self.id, "Backdrop/0", t));
         let parent_backdrop = self
             .parent_backdrop_image_tags
             .first()
-            .map(|t| image(&self.parent_backdrop_item_id, "Backdrop/0", t))
-            .unwrap_or_default();
+            .map_or_default(|t| image(&self.parent_backdrop_item_id, "Backdrop/0", t));
         let series_thumb = image(&self.series_id, "Primary", &self.series_primary_image_tag);
         let parent_key = first(&[
             &self.season_id,
@@ -456,12 +454,7 @@ impl Dto {
             leaf_count,
             viewed_leaf_count,
             child_count: self.child_count,
-            studio: self
-                .studios
-                .into_iter()
-                .next()
-                .map(|s| s.name)
-                .unwrap_or_default(),
+            studio: self.studios.into_iter().next().map_or_default(|s| s.name),
             originally_available_at: self.premiere_date.get(..10).unwrap_or_default().to_owned(),
             is_continuing_series: (self.status == "Continuing").then_some(true),
             genre: self.genres.into_iter().map(|tag| Tag { tag }).collect(),
@@ -501,8 +494,7 @@ fn library_id(ancestors: Vec<Dto>) -> String {
     ancestors
         .into_iter()
         .find(|a| a.kind == "CollectionFolder")
-        .map(|a| a.id)
-        .unwrap_or_default()
+        .map_or_default(|a| a.id)
 }
 
 fn into_items(page: Page) -> Vec<Item> {
@@ -821,8 +813,7 @@ pub fn metadata(srv: &Server, c: &Ctx, key: &str) -> R<Item> {
     let (extras, library) = std::thread::scope(|s| {
         let library = s.spawn(|| {
             get_quiet::<Vec<Dto>>(srv, c, &format!("/Items/{key}/Ancestors?userId={u}"))
-                .map(library_id)
-                .unwrap_or_default()
+                .map_or_default(library_id)
         });
         let extras = matches!(kind, ItemKind::Movie | ItemKind::Show).then(|| {
             (
@@ -845,8 +836,7 @@ pub fn metadata(srv: &Server, c: &Ctx, key: &str) -> R<Item> {
             }
             ItemKind::Movie | ItemKind::Episode => {
                 it.marker = get_quiet::<Segments>(srv, c, &format!("/MediaSegments/{key}"))
-                    .map(markers)
-                    .unwrap_or_default()
+                    .map_or_default(markers);
             }
             _ => {}
         }
@@ -973,9 +963,8 @@ fn progress_path(started: &str, key: &str, state: PlayState) -> &'static str {
 fn record_progress(started: &mut String, key: &str, state: PlayState, sent: bool) {
     match state {
         PlayState::Stopped if started == key => started.clear(),
-        PlayState::Stopped => {}
         PlayState::Playing | PlayState::Paused if sent => key.clone_into(started),
-        PlayState::Playing | PlayState::Paused => {}
+        PlayState::Stopped | PlayState::Playing | PlayState::Paused => {}
     }
 }
 
@@ -1003,7 +992,11 @@ pub fn timeline(
     time_ms: u64,
     transcode_session: Option<&str>,
 ) -> bool {
-    let started = || STARTED.lock().unwrap_or_else(|e| e.into_inner());
+    let started = || {
+        STARTED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
     let path = progress_path(&started(), key, state);
     let sent = match authed(
         c.agent.post(format!("{}{path}", srv.uri)),
@@ -1056,7 +1049,7 @@ pub fn transcode_url(
     t: &Transcode,
 ) -> String {
     let q = t.quality;
-    let (bps, height) = ((q.kbps as u64 * 1000).to_string(), q.height.to_string());
+    let (bps, height) = ((u64::from(q.kbps) * 1000).to_string(), q.height.to_string());
     let width = q.resolution.split('x').next().unwrap_or_default();
     let index = |s: Option<&Stream>| s.and_then(|s| s.index).map(|i| i.to_string());
     let audio = index(t.audio.and_then(|i| media.audio_streams().nth(i)));

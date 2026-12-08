@@ -70,12 +70,12 @@ pub fn download_state<'a>(entries: impl IntoIterator<Item = &'a Entry>, expected
         }
     }
     match () {
-        _ if downloading => Dl::Active((sum * 100.0 / n.max(expected) as f64).min(99.0) as u8),
-        _ if queued => Dl::Queued,
-        _ if failed => Dl::Failed,
-        _ if paused => Dl::Paused,
-        _ if n > 0 && done >= expected => Dl::Done,
-        _ => Dl::None,
+        () if downloading => Dl::Active((sum * 100.0 / n.max(expected) as f64).min(99.0) as u8),
+        () if queued => Dl::Queued,
+        () if failed => Dl::Failed,
+        () if paused => Dl::Paused,
+        () if n > 0 && done >= expected => Dl::Done,
+        () => Dl::None,
     }
 }
 
@@ -291,7 +291,7 @@ impl Plaivo {
                 && let Some(dir) = paths.into_iter().next()
             {
                 this.update(cx, |this, cx| {
-                    this.set_download_dir(dir.to_string_lossy().into_owned(), cx)
+                    this.set_download_dir(dir.to_string_lossy().into_owned(), cx);
                 })
                 .ok();
             }
@@ -331,7 +331,7 @@ impl Plaivo {
                         d.child(
                             pill("download-dir-default", "Default", None, false).on_click(
                                 cx.listener(|this, _, _, cx| {
-                                    this.set_download_dir(String::new(), cx)
+                                    this.set_download_dir(String::new(), cx);
                                 }),
                             ),
                         )
@@ -379,7 +379,9 @@ impl Plaivo {
             if answer.await == Ok(0) {
                 this.update(cx, |this, cx| {
                     this.with_downloads(cx, move |d| {
-                        keys.iter().for_each(|k| d.remove(&server, k))
+                        for k in &keys {
+                            d.remove(&server, k);
+                        }
                     });
                     this.close_page(cx);
                 })
@@ -434,9 +436,9 @@ impl Plaivo {
                 let (server, key) = (server.clone(), key.clone());
                 this.with_downloads(cx, move |d| {
                     if stopped {
-                        d.resume(&server, &key)
+                        d.resume(&server, &key);
                     } else {
-                        d.pause(&server, &key)
+                        d.pause(&server, &key);
                     }
                 });
             }
@@ -529,15 +531,19 @@ impl Plaivo {
             )
             .when(active, |d| {
                 d.child(
-                    pill("pause-all", "Pause all", Some(Icon::Pause), false).on_click(
-                        cx.listener(|this, _, _, cx| this.with_downloads(cx, |d| d.pause_all())),
-                    ),
+                    pill("pause-all", "Pause all", Some(Icon::Pause), false).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.with_downloads(cx, plaivo_core::downloads::Downloads::pause_all);
+                        },
+                    )),
                 )
             })
             .when(stopped, |d| {
                 d.child(
                     pill("resume-all", "Resume all", Some(Icon::Play), false).on_click(
-                        cx.listener(|this, _, _, cx| this.with_downloads(cx, |d| d.resume_all())),
+                        cx.listener(|this, _, _, cx| {
+                            this.with_downloads(cx, plaivo_core::downloads::Downloads::resume_all);
+                        }),
                     ),
                 )
             });
@@ -667,7 +673,7 @@ impl Plaivo {
                 d.child(
                     pill("offline-remove-all", "Remove", Some(Icon::Delete), false).on_click(
                         cx.listener(move |this, _, window, cx| {
-                            this.confirm_remove(server.clone(), keys.clone(), window, cx)
+                            this.confirm_remove(server.clone(), keys.clone(), window, cx);
                         }),
                     ),
                 )

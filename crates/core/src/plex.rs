@@ -690,7 +690,7 @@ impl Item {
             ItemKind::Season => (self.title.clone(), self.parent_title.clone()),
             _ => (
                 self.title.clone(),
-                self.year.map(|y| y.to_string()).unwrap_or_default(),
+                self.year.map_or_default(|y| y.to_string()),
             ),
         }
     }
@@ -785,8 +785,7 @@ impl Item {
         let pick = |t| {
             m.streams_of(t)
                 .min_by_key(|s| !s.selected)
-                .map(|s| s.display_title.clone())
-                .unwrap_or_default()
+                .map_or_default(|s| s.display_title.clone())
         };
         join(&[
             fmt_resolution(&m.video_resolution),
@@ -809,13 +808,11 @@ impl Item {
     }
 
     fn rating_label(&self) -> String {
-        self.audience_rating
-            .map(|r| format!("★ {r:.1}"))
-            .unwrap_or_default()
+        self.audience_rating.map_or_default(|r| format!("★ {r:.1}"))
     }
 
     fn year_label(&self) -> String {
-        self.year.map(|y| y.to_string()).unwrap_or_default()
+        self.year.map_or_default(|y| y.to_string())
     }
 
     pub fn meta_line(&self) -> String {
@@ -836,7 +833,7 @@ impl Item {
         join(&[
             self.content_rating.clone(),
             self.year_label(),
-            self.duration.map(fmt_duration).unwrap_or_default(),
+            self.duration.map_or_default(fmt_duration),
             self.rating_label(),
         ])
     }
@@ -847,7 +844,7 @@ impl Item {
 
     pub fn episode_meta(&self) -> String {
         join(&[
-            self.duration.map(fmt_duration).unwrap_or_default(),
+            self.duration.map_or_default(fmt_duration),
             self.originally_available_at.clone(),
         ])
     }
@@ -1190,12 +1187,13 @@ pub fn sort_items(items: &mut [&Item], sort: Sort) {
     use std::cmp::Reverse;
     match sort {
         Sort::Title => {
-            items.sort_by_cached_key(|it| first(&[&it.grandparent_title, &it.title]).to_lowercase())
+            items
+                .sort_by_cached_key(|it| first(&[&it.grandparent_title, &it.title]).to_lowercase());
         }
         Sort::Added => items.sort_by_key(|it| Reverse(it.added_at)),
         Sort::Released => items.sort_by_cached_key(|it| {
             Reverse(if it.originally_available_at.is_empty() {
-                it.year.map(|y| y.to_string()).unwrap_or_default()
+                it.year.map_or_default(|y| y.to_string())
             } else {
                 it.originally_available_at.clone()
             })
@@ -1283,12 +1281,14 @@ pub fn person_page(
 
 pub fn is_down(server_id: &str) -> bool {
     DOWN.lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .contains(server_id)
 }
 
 pub fn set_down(server_id: &str, down: bool) {
-    let mut set = DOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut set = DOWN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let changed = if down {
         set.insert(server_id.to_owned())
     } else {
@@ -1650,7 +1650,7 @@ impl Server {
     pub(crate) fn fetch_cached(&self, cx: &Ctx, path: &str) -> R<Vec<u8>> {
         self.try_fetch_cached(cx, path).inspect_err(|e| {
             if cx.source != Source::Cache {
-                log::warn!("{} GET {path} failed: {e}", self.name)
+                log::warn!("{} GET {path} failed: {e}", self.name);
             }
         })
     }
@@ -1903,8 +1903,7 @@ impl Server {
         // PMS keeps only name and photo; the biography lives on Plex's metadata provider.
         let mut info = discover
             .filter(|_| !dir.tag_key.is_empty())
-            .map(|d| d.discover_person(c, &dir.tag_key))
-            .unwrap_or_default();
+            .map_or_default(|d| d.discover_person(c, &dir.tag_key));
         if !dir.thumb.is_empty() {
             info.thumb = dir.thumb;
         }
@@ -1920,8 +1919,7 @@ impl Server {
             .unwrap_or_default();
         info.known_for = self
             .get::<Container>(c, &format!("/library/people/{tag}/person_known_for"))
-            .map(|ct| ct.metadata)
-            .unwrap_or_default();
+            .map_or_default(|ct| ct.metadata);
         info.known_for
             .retain(|it| matches!(it.kind, ItemKind::Movie | ItemKind::Show));
         for date in [&mut info.born, &mut info.died] {
@@ -2101,8 +2099,7 @@ impl Server {
                     s.spawn(move || Hub {
                         metadata: self
                             .get::<Container>(c, &h.key)
-                            .map(|ct| ct.metadata)
-                            .unwrap_or_default(),
+                            .map_or_default(|ct| ct.metadata),
                         title: h.title,
                         key: h.key,
                         id: h.id,
@@ -2390,13 +2387,12 @@ impl Server {
                     "/library/search?query={q}&limit=40&searchTypes=movies,tv&includeCollections=0"
                 ),
             )
-            .map(|ct| {
+            .map_or_default(|ct| {
                 ct.search_result
                     .into_iter()
                     .filter_map(|h| Some((h.metadata?, h.score.unwrap_or(0.0))))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         if !scored.is_empty() {
             return Ok(scored);
         }
@@ -2512,8 +2508,7 @@ impl Server {
                 media
                     .part
                     .first()
-                    .map(|p| self.media_url(&p.key))
-                    .unwrap_or_default(),
+                    .map_or_default(|p| self.media_url(&p.key)),
                 None,
             );
         };
@@ -2755,7 +2750,7 @@ impl Quality {
     }
 
     pub fn covers(&self, m: &Media) -> bool {
-        matches!((m.bitrate, m.height), (Some(b), Some(h)) if b <= self.kbps as u64 && h <= self.height as u64)
+        matches!((m.bitrate, m.height), (Some(b), Some(h)) if b <= u64::from(self.kbps) && h <= u64::from(self.height))
     }
 }
 

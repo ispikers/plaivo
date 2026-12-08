@@ -103,7 +103,7 @@ fn qr(text: &str) -> Option<(usize, Arc<[bool]>)> {
 fn qr_code((n, modules): (usize, Arc<[bool]>)) -> impl IntoElement {
     canvas(
         |_, _, _| (),
-        move |bounds, _, window, _| {
+        move |bounds, (), window, _| {
             let cell = f32::from(bounds.size.width) / n as f32;
             for (y, line) in modules.chunks(n).enumerate() {
                 let mut x = 0;
@@ -266,7 +266,7 @@ impl Plaivo {
 
     fn set_tracker(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&Trackers) + Send + 'static) {
         let t = self.services.trackers.clone();
-        Self::bg(cx, move || f(&t), |_, _, _| {});
+        Self::bg(cx, move || f(&t), |_, (), _| {});
     }
 
     fn render_service(&self, service: Service, cx: &mut Context<Self>) -> Div {

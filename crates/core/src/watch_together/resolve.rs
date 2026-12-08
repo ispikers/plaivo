@@ -84,7 +84,7 @@ pub fn describe(server: &str, it: &Item, show: Option<&Item>) -> Result<Media, &
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| clean(&it.grandparent_title, usize::MAX)),
         year: show.and_then(|s| s.year),
-        ids: show.map(item_ids).unwrap_or_default(),
+        ids: show.map_or_default(item_ids),
     });
     let name = it
         .media
@@ -119,7 +119,7 @@ pub fn describe(server: &str, it: &Item, show: Option<&Item>) -> Result<Media, &
     if media.check(true).is_err() {
         media.file = None;
     }
-    media.check(true).map(|_| media)
+    media.check(true).map(|()| media)
 }
 
 pub fn match_for(ours_ms: Option<i64>, theirs_ms: i64) -> Match {

@@ -91,9 +91,9 @@ impl Plaivo {
                                     Self::bg(cx, logging::export, |this, r, cx| match r {
                                         Ok(path) => cx.reveal_path(&path),
                                         Err(e) => {
-                                            this.toast(format!("Couldn't save the log: {e}"), cx)
+                                            this.toast(format!("Couldn't save the log: {e}"), cx);
                                         }
-                                    })
+                                    });
                                 }),
                             ),
                         ),

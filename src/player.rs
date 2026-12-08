@@ -284,8 +284,7 @@ fn remote_tracks(
     let subs = media
         .part
         .first()
-        .map(|p| remote_subs(srv, p, transcoding))
-        .unwrap_or_default();
+        .map_or_default(|p| remote_subs(srv, p, transcoding));
     let aid = match (t, picks.audio) {
         (None, Some(i)) => (i + 1).to_string(),
         _ => "auto".into(),
@@ -336,7 +335,7 @@ fn remote_subs(srv: &Server, part: &plex::Part, transcoding: bool) -> ExternalSu
 }
 
 fn heading(it: &Item) -> (String, Vec<String>) {
-    let duration = it.duration.map(plex::fmt_duration).unwrap_or_default();
+    let duration = it.duration.map_or_default(plex::fmt_duration);
     let (title, parts) = match it.kind {
         ItemKind::Episode => (
             it.grandparent_title.clone(),
@@ -344,7 +343,7 @@ fn heading(it: &Item) -> (String, Vec<String>) {
         ),
         _ => (
             it.title.clone(),
-            vec![it.year.map(|y| y.to_string()).unwrap_or_default(), duration],
+            vec![it.year.map_or_default(|y| y.to_string()), duration],
         ),
     };
     (title, parts.into_iter().filter(|p| !p.is_empty()).collect())
@@ -352,11 +351,7 @@ fn heading(it: &Item) -> (String, Vec<String>) {
 
 fn queue_card(e: &Item, server: &str, prefs: &CardPrefs) -> Card {
     Card {
-        meta: e
-            .duration
-            .map(plex::fmt_duration)
-            .unwrap_or_default()
-            .into(),
+        meta: e.duration.map_or_default(plex::fmt_duration).into(),
         ..card_for(e, true, server, prefs)
     }
 }
@@ -713,7 +708,7 @@ impl Plaivo {
                     &it.grandparent_rating_key,
                     Some(&it.parent_rating_key)
                         .filter(|k| !k.is_empty())
-                        .map(|k| k.as_str()),
+                        .map(std::string::String::as_str),
                 );
                 let parts = [
                     (it.parent_index.map(|s| format!("S{s}")), season),
@@ -892,7 +887,7 @@ impl Plaivo {
     }
 
     fn on_media_command(&mut self, c: media_session::Command, cx: &mut Context<Self>) {
-        use media_session::Command::*;
+        use media_session::Command::{Next, Pause, Play, Previous, Seek, Stop, Toggle};
         if !self.playing() {
             return;
         }
@@ -1479,15 +1474,13 @@ impl Plaivo {
         };
         let fps = get("container-fps")
             .parse::<f64>()
-            .map(|f| format!("{f:.3} fps").replace(".000", ""))
-            .unwrap_or_default();
+            .map_or_default(|f| format!("{f:.3} fps").replace(".000", ""));
         let kbps = |k: &str| {
             get(k)
                 .parse::<f64>()
                 .ok()
                 .filter(|b| *b > 0.0)
-                .map(|b| plex::fmt_bitrate((b / 1000.0) as u64))
-                .unwrap_or_default()
+                .map_or_default(|b| plex::fmt_bitrate((b / 1000.0) as u64))
         };
         let size = match (get("video-params/w"), get("video-params/h")) {
             (w, h) if !w.is_empty() && !h.is_empty() => format!("{w}×{h}"),
@@ -1507,8 +1500,7 @@ impl Plaivo {
         };
         let rate = get("audio-params/samplerate")
             .parse::<f64>()
-            .map(|r| format!("{} kHz", r / 1000.0))
-            .unwrap_or_default();
+            .map_or_default(|r| format!("{} kHz", r / 1000.0));
         let subtitles = if get("sid") == "no" {
             if media.subtitle_streams().next().is_some() {
                 "Off".into()
@@ -1539,9 +1531,8 @@ impl Plaivo {
                     get("file-format").to_uppercase(),
                     get("file-size")
                         .parse()
-                        .map(crate::ui::downloads::fmt_size)
-                        .unwrap_or_default(),
-                    media.bitrate.map(plex::fmt_bitrate).unwrap_or_default(),
+                        .map_or_default(crate::ui::downloads::fmt_size),
+                    media.bitrate.map_or_default(plex::fmt_bitrate),
                 ]),
             ),
             (
@@ -1696,7 +1687,7 @@ impl Plaivo {
             let mut wait = CONTROLS_FOR;
             loop {
                 cx.background_executor().timer(wait).await;
-                match this.update(cx, |this, cx| this.hide_controls(cx)) {
+                match this.update(cx, super::app::Plaivo::hide_controls) {
                     Ok(Some(left)) => wait = left,
                     _ => break,
                 }
@@ -2215,7 +2206,7 @@ impl Plaivo {
     }
 
     fn cancel_auto_skips_at(&mut self, t: f64) {
-        for s in self.player.skips.iter_mut() {
+        for s in &mut self.player.skips {
             if seek_cancels_auto_skip(t, s.start, s.end, s.at) {
                 s.auto = false;
             }
@@ -2235,7 +2226,7 @@ impl Plaivo {
             if self.player.paused {
                 return self.watch_resume();
             }
-            return self.watch_call(|wt| wt.pause());
+            return self.watch_call(plaivo_core::watch_together::WatchTogether::pause);
         }
         self.mpv(|m| m.command(&["cycle", "pause"]));
     }
@@ -2331,7 +2322,7 @@ impl Plaivo {
                 .player
                 .server
                 .as_ref()
-                .is_some_and(|s| s.can_search_subtitles())
+                .is_some_and(plaivo_core::plex::Server::can_search_subtitles)
     }
 
     pub fn preferred_subtitle_language(&self) -> &str {
@@ -2449,7 +2440,10 @@ impl Plaivo {
         let s = &self.settings;
         let back = s.subtitle_background.min(100) * 255 / 100;
         let style = [
-            ("sub-scale", (s.subtitle_size as f64 / 100.0).to_string()),
+            (
+                "sub-scale",
+                (f64::from(s.subtitle_size) / 100.0).to_string(),
+            ),
             ("sub-color", format!("#{}", s.subtitle_color)),
             ("sub-border-size", s.subtitle_outline.to_string()),
             ("sub-border-color", "#000000".into()),

@@ -14,8 +14,7 @@ pub fn read(deps: &Path, os: &str) -> Option<Pin> {
     let get = |key: &str| {
         text.lines()
             .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
-            .map(|v| v.trim().to_owned())
-            .unwrap_or_default()
+            .map_or_default(|v| v.trim().to_owned())
     };
     Some(Pin {
         tag: get("TAG"),

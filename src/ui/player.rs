@@ -146,7 +146,7 @@ impl Plaivo {
             Some(nav) => base
                 .id(id)
                 .cursor_pointer()
-                .hover(|s| s.underline())
+                .hover(gpui::Styled::underline)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.open_from_player(nav.clone(), cx);
@@ -184,7 +184,7 @@ impl Plaivo {
     fn end_seek_drag(&mut self, x: f32, cx: &mut Context<Self>) {
         self.view.seek_preview = None;
         if self.view.seek_drag.take().is_some() {
-            let t = frac_in(x, self.view.timeline) as f64 * self.player.duration;
+            let t = f64::from(frac_in(x, self.view.timeline)) * self.player.duration;
             self.jump_to(t);
             self.player.time = t;
             cx.notify();
@@ -252,7 +252,7 @@ impl Plaivo {
             0.
         });
         let pos = if self.view.seek_drag.is_some() {
-            frac as f64 * dur
+            f64::from(frac) * dur
         } else {
             pos
         };
@@ -417,7 +417,7 @@ impl Plaivo {
                 .h(px(20.))
                 .cursor_pointer()
                 .child(bounds_probe(move |b, _, cx| {
-                    e1.update(cx, |this, _| this.view.timeline = b)
+                    e1.update(cx, |this, _| this.view.timeline = b);
                 }))
                 .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
                     if this.view.seek_drag.is_none() {
@@ -444,14 +444,14 @@ impl Plaivo {
                 .on_mouse_up(
                     MouseButton::Left,
                     cx.listener(|this, ev: &MouseUpEvent, _, cx| {
-                        this.end_seek_drag(f32::from(ev.position.x), cx)
+                        this.end_seek_drag(f32::from(ev.position.x), cx);
                     }),
                 )
                 .on_mouse_up_out(
                     MouseButton::Left,
                     cx.listener(|this, ev: &MouseUpEvent, _, cx| {
                         this.view.timeline_hover = None;
-                        this.end_seek_drag(f32::from(ev.position.x), cx)
+                        this.end_seek_drag(f32::from(ev.position.x), cx);
                     }),
                 )
                 .when(self.view.seek_drag.is_some(), |d| {
@@ -464,7 +464,7 @@ impl Plaivo {
                             .is_none_or(|t| t.elapsed() >= SEEK_PREVIEW)
                         {
                             this.view.seek_preview = Some(Instant::now());
-                            this.preview_seek(*f as f64 * this.player.duration);
+                            this.preview_seek(f64::from(*f) * this.player.duration);
                         }
                         cx.notify();
                     })))
@@ -508,7 +508,7 @@ impl Plaivo {
                         .bg(theme::white()),
                 )
                 .when_some(hover.filter(|_| dur > 0.), |d, h| {
-                    d.child(hover_bubble(h, fmt_time(h as f64 * dur)))
+                    d.child(hover_bubble(h, fmt_time(f64::from(h) * dur)))
                 })
         };
         let volume = {
@@ -525,7 +525,7 @@ impl Plaivo {
                 .h(px(20.))
                 .cursor_pointer()
                 .child(bounds_probe(move |b, _, cx| {
-                    e2.update(cx, |this, _| this.view.volume = b)
+                    e2.update(cx, |this, _| this.view.volume = b);
                 }))
                 .child(
                     div()
@@ -555,7 +555,7 @@ impl Plaivo {
                     cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                         this.view.volume_drag = true;
                         let f = frac_in(f32::from(ev.position.x), this.view.volume);
-                        this.set_volume(f as f64 * 100.);
+                        this.set_volume(f64::from(f) * 100.);
                         cx.stop_propagation();
                         cx.notify();
                     }),
@@ -576,7 +576,7 @@ impl Plaivo {
                 .when(self.view.volume_drag, |d| {
                     d.child(drag_tracker(cx.listener(|this, f: &f32, _, cx| {
                         this.view.volume_hover = Some(*f);
-                        this.set_volume(*f as f64 * 100.);
+                        this.set_volume(f64::from(*f) * 100.);
                         cx.notify();
                     })))
                 })
@@ -591,7 +591,7 @@ impl Plaivo {
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
                         this.view.volume_hover = None;
-                        this.end_volume_drag(cx)
+                        this.end_volume_drag(cx);
                     }),
                 )
         };
@@ -754,7 +754,7 @@ impl Plaivo {
                                 ))
                             })
                             .child(seek_button("back", Icon::Replay, small, true).on_click(
-                                cx.listener(move |this, _, _, _| this.seek_by(-(small as f64))),
+                                cx.listener(move |this, _, _, _| this.seek_by(-f64::from(small))),
                             ))
                             .child(
                                 control(
@@ -771,7 +771,7 @@ impl Plaivo {
                                 )),
                             )
                             .child(seek_button("fwd", Icon::Forward, small, false).on_click(
-                                cx.listener(move |this, _, _, _| this.seek_by(small as f64)),
+                                cx.listener(move |this, _, _, _| this.seek_by(f64::from(small))),
                             ))
                             .when(episodic, |d| {
                                 d.child(self.neighbor_button(
@@ -812,20 +812,20 @@ impl Plaivo {
                             .child(
                                 control("settings", Icon::Tune, 24., "Playback settings").on_click(
                                     cx.listener(|this, _, _, cx| {
-                                        this.toggle_panel(Panel::Settings, cx)
+                                        this.toggle_panel(Panel::Settings, cx);
                                     }),
                                 ),
                             )
                             .child(
                                 control("tracks", Icon::Subtitles, 24., "Audio & subtitles")
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.toggle_panel(Panel::Tracks, cx)
+                                        this.toggle_panel(Panel::Tracks, cx);
                                     })),
                             )
                             .when(episodic, |d| {
                                 d.child(control("queue", Icon::Queue, 24., "Queue").on_click(
                                     cx.listener(|this, _, _, cx| {
-                                        this.toggle_panel(Panel::Queue, cx)
+                                        this.toggle_panel(Panel::Queue, cx);
                                     }),
                                 ))
                             })
@@ -1217,7 +1217,7 @@ impl Plaivo {
             .chain(QUALITIES.iter().map(|x| Choice {
                 id: x.kbps.to_string().into(),
                 label: x.label.into(),
-                sub: plex::fmt_bitrate(x.kbps as u64).into(),
+                sub: plex::fmt_bitrate(u64::from(x.kbps)).into(),
                 selected: x.kbps == q,
             }))
             .collect()
@@ -1314,7 +1314,7 @@ impl Plaivo {
                         self.quality_choices(
                             self.player.quality,
                             crate::app::join(&[
-                                m.bitrate.map(plex::fmt_bitrate).unwrap_or_default(),
+                                m.bitrate.map_or_default(plex::fmt_bitrate),
                                 fmt_resolution(&m.video_resolution),
                             ])
                             .into(),
@@ -1762,7 +1762,7 @@ impl Plaivo {
                             })
                             .child(mini_control("mini-back", Icon::Replay, 24.).on_click(
                                 cx.listener(|this, _, _, _| {
-                                    this.seek_by(-(this.settings.seek_small as f64))
+                                    this.seek_by(-f64::from(this.settings.seek_small));
                                 }),
                             ))
                             .child(
@@ -1779,7 +1779,7 @@ impl Plaivo {
                             )
                             .child(mini_control("mini-fwd", Icon::Forward, 24.).on_click(
                                 cx.listener(|this, _, _, _| {
-                                    this.seek_by(this.settings.seek_small as f64)
+                                    this.seek_by(f64::from(this.settings.seek_small));
                                 }),
                             ))
                             .when(episodic, |d| {

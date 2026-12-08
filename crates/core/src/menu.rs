@@ -132,7 +132,7 @@ pub fn version_label(m: &Media) -> String {
         fmt_resolution(&m.video_resolution),
         m.video_codec.to_ascii_uppercase(),
         m.video_dynamic_range.clone(),
-        m.bitrate.map(fmt_bitrate).unwrap_or_default(),
+        m.bitrate.map_or_default(fmt_bitrate),
         m.container.to_ascii_uppercase(),
     ])
 }
@@ -165,7 +165,7 @@ pub fn file_info(it: &Item) -> Vec<FileInfoLine> {
         }
         let part = m.part.first();
         let streams = |t| {
-            part.map(|p| {
+            part.map_or_default(|p| {
                 p.stream
                     .iter()
                     .filter(|s| s.stream_type == t)
@@ -173,10 +173,9 @@ pub fn file_info(it: &Item) -> Vec<FileInfoLine> {
                     .collect::<Vec<_>>()
                     .join("\n")
             })
-            .unwrap_or_default()
         };
         let fields = [
-            ("File", part.map(|p| p.file.clone()).unwrap_or_default()),
+            ("File", part.map_or_default(|p| p.file.clone())),
             ("Container", m.container.to_ascii_uppercase()),
             (
                 "Video",
@@ -186,7 +185,7 @@ pub fn file_info(it: &Item) -> Vec<FileInfoLine> {
                     m.video_dynamic_range.clone(),
                 ]),
             ),
-            ("Bitrate", m.bitrate.map(fmt_bitrate).unwrap_or_default()),
+            ("Bitrate", m.bitrate.map_or_default(fmt_bitrate)),
             ("Audio", streams(StreamKind::Audio)),
             ("Subtitles", streams(StreamKind::Subtitle)),
         ];

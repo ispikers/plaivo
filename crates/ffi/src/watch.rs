@@ -154,7 +154,7 @@ impl Plaivo {
                     state,
                     delta_ms: Some(delta_ms),
                 },
-            )
+            );
         });
     }
 
@@ -206,7 +206,7 @@ impl Plaivo {
                 Control::Everyone
             } else {
                 Control::Host
-            })
+            });
         });
     }
 
@@ -284,7 +284,7 @@ impl Plaivo {
             let state = Arc::new(Mutex::new(PartyState::default()));
             let shared = state.clone();
             let wt = WatchTogether::new(&name, plaivo_core::CLIENT, relays, move |u| {
-                deliver(&*listener, &shared, u)
+                deliver(&*listener, &shared, u);
             })
             .map_err(|e| e.text().unwrap_or("Couldn't start Watch Together."))?;
             slot = self.watch.lock().unwrap();
@@ -358,7 +358,7 @@ fn view(s: &PartyState) -> WatchState {
             Connection::Reconnecting => WatchConnection::Reconnecting,
             Connection::Ended => WatchConnection::Ended,
         },
-        code: room.map(|r| r.code.clone()).unwrap_or_default(),
+        code: room.map_or_default(|r| r.code.clone()),
         display_code: room.and_then(|r| format_code(&r.code)).unwrap_or_default(),
         epoch: room.map_or(0, |r| r.epoch),
         host: s.is_host(),
@@ -366,9 +366,7 @@ fn view(s: &PartyState) -> WatchState {
         locked: room.is_some_and(|r| r.locked),
         media: s.media.as_ref().map(Media::display_title),
         status,
-        peers: room
-            .map(|r| r.participants.iter().map(|p| peer(p, me)).collect())
-            .unwrap_or_default(),
+        peers: room.map_or_default(|r| r.participants.iter().map(|p| peer(p, me)).collect()),
         offset_ms: s.offset_ms,
         adjustable: s.offset_adjustable(),
         mismatch_ms: s

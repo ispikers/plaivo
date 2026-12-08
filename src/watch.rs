@@ -499,7 +499,7 @@ impl Plaivo {
                     state,
                     delta_ms: Some(m.delta_ms),
                 },
-            )
+            );
         });
         if accept {
             self.watch_bind(m.epoch, m.server, m.key, cx);
@@ -588,7 +588,7 @@ impl Plaivo {
         }
         if !self.watch_holds() {
             if std::mem::take(&mut self.watch.attached) {
-                self.watch_call(|wt| wt.detach_player());
+                self.watch_call(plaivo_core::watch_together::WatchTogether::detach_player);
                 if let Some(m) = &self.player.mpv {
                     m.set("speed", &self.player.speed.to_string());
                 }

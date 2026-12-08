@@ -131,7 +131,7 @@ impl Plaivo {
                                                 key.to_string(),
                                                 ev.position,
                                                 cx,
-                                            )
+                                            );
                                         }),
                                     )
                             })
@@ -238,7 +238,7 @@ impl Plaivo {
                             .map(|(s, label)| {
                                 chip(("watchlist-tab", usize::from(s)), label, s == shows).on_click(
                                     cx.listener(move |this, _, _, cx| {
-                                        this.set_watchlist_tab(s, cx)
+                                        this.set_watchlist_tab(s, cx);
                                     }),
                                 )
                             }),

@@ -541,7 +541,7 @@ pub fn toggle(on: bool) -> Div {
         .p(px(3.))
         .rounded_full()
         .flex()
-        .when(on, |d| d.justify_end())
+        .when(on, gpui::Styled::justify_end)
         .bg(track)
         .child(div().size(px(18.)).rounded_full().bg(knob))
 }
@@ -584,7 +584,7 @@ pub fn stepper(
         };
         round_button((id, n), i, 32., 18., theme::black(0.), hover, fg)
             .when(enabled, |b| b.on_click(click(step)))
-            .when(!enabled, |b| b.cursor_default())
+            .when(!enabled, gpui::Styled::cursor_default)
     };
     div()
         .flex()
@@ -636,7 +636,7 @@ pub fn bounds_probe(
 ) -> impl IntoElement {
     canvas(
         move |bounds, window, cx| store(bounds, window, cx),
-        |_, _, _, _| {},
+        |_, (), _, _| {},
     )
     .absolute()
     .size_full()
@@ -650,12 +650,12 @@ pub fn frac_in(x: f32, bounds: Bounds<Pixels>) -> f32 {
 pub fn drag_tracker(on_move: impl Fn(&f32, &mut Window, &mut App) + 'static) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        move |bounds, _, window, _| {
+        move |bounds, (), window, _| {
             window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture && e.dragging() {
                     on_move(&frac_in(f32::from(e.position.x), bounds), window, cx);
                 }
-            })
+            });
         },
     )
     .absolute()
@@ -851,7 +851,7 @@ impl Plaivo {
                                 menu_key.to_string(),
                                 ev.position,
                                 cx,
-                            )
+                            );
                         }),
                     )
             })

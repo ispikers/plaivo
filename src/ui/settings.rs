@@ -39,13 +39,13 @@ const CATEGORIES: [Category; 8] = [
 ];
 
 pub fn nudge(value: u32, step: Step, by: u32, lo: u32, hi: u32, default: u32) -> u32 {
-    let by = by as i64;
+    let by = i64::from(by);
     let delta = match step {
         Step::Reset => return default,
         Step::Down => -by,
         Step::Up => by,
     };
-    (value as i64 + delta).clamp(lo as i64, hi as i64) as u32
+    (i64::from(value) + delta).clamp(i64::from(lo), i64::from(hi)) as u32
 }
 
 impl Plaivo {
@@ -149,9 +149,9 @@ impl Plaivo {
                     chip((id, m as usize), m.label(), m == current).on_click(cx.listener(
                         move |this, _, _, cx| {
                             if credits {
-                                this.settings.skip_credits = m
+                                this.settings.skip_credits = m;
                             } else {
-                                this.settings.skip_intro = m
+                                this.settings.skip_intro = m;
                             }
                             this.save_settings_soon(cx);
                             cx.notify();
@@ -180,9 +180,9 @@ impl Plaivo {
                 cx.listener(move |this, step: &Step, _, cx| {
                     let s = &mut this.settings;
                     if large {
-                        s.seek_large = nudged(s.seek_large, *step)
+                        s.seek_large = nudged(s.seek_large, *step);
                     } else {
-                        s.seek_small = nudged(s.seek_small, *step)
+                        s.seek_small = nudged(s.seek_small, *step);
                     }
                     this.save_settings_soon(cx);
                     cx.notify();
@@ -553,7 +553,7 @@ impl Plaivo {
                         if c == Category::Audio {
                             this.sync_languages(cx);
                         }
-                        this.navigate(Nav::Settings(Some(c)), true, cx)
+                        this.navigate(Nav::Settings(Some(c)), true, cx);
                     }))
                 })),
             Some(Category::General) => {
@@ -578,7 +578,7 @@ impl Plaivo {
                             "Choose which libraries and servers Plaivo uses, and their order",
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.navigate(Nav::Settings(Some(Category::Libraries)), true, cx)
+                            this.navigate(Nav::Settings(Some(Category::Libraries)), true, cx);
                         })),
                     )
                     .child(
@@ -639,7 +639,7 @@ impl Plaivo {
                                 format!("libmpv, FFmpeg and {} more", LICENSES.len() - 2),
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.navigate(Nav::Licenses(None), true, cx)
+                                this.navigate(Nav::Licenses(None), true, cx);
                             })),
                         )
                         .child(note(
@@ -908,7 +908,7 @@ impl Plaivo {
                             this.set_density(
                                 ((*f * DENSITY_MAX as f32) as u32 + 1).min(DENSITY_MAX),
                                 cx,
-                            )
+                            );
                         })))
                     }),
             )
@@ -1064,7 +1064,7 @@ impl Plaivo {
 
 pub fn quality_label(kbps: u32) -> String {
     plex::Quality::find(kbps).map_or("Original".into(), |q| {
-        format!("{} · {}", q.label, plex::fmt_bitrate(q.kbps as u64))
+        format!("{} · {}", q.label, plex::fmt_bitrate(u64::from(q.kbps)))
     })
 }
 

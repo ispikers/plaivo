@@ -367,7 +367,7 @@ impl Plaivo {
             local,
             details: !here,
             season: here,
-            can_rate: srv.is_some_and(|s| s.can_rate()),
+            can_rate: srv.is_some_and(plaivo_core::plex::Server::can_rate),
             can_download: self.downloads.is_some()
                 && !self.download_entries.iter().any(|e| {
                     e.server == server
@@ -375,7 +375,7 @@ impl Plaivo {
                 }),
             signed_in: self.account.token.is_some(),
             watchlisted,
-            continue_watching: srv.is_some_and(|s| s.can_remove_next_up())
+            continue_watching: srv.is_some_and(plaivo_core::plex::Server::can_remove_next_up)
                 && self.hubs.iter().any(|h| {
                     h.resume
                         && h.items
@@ -461,20 +461,20 @@ impl Plaivo {
                     server,
                     key,
                     stars: menu::stars(&it),
-                })
+                });
             }
             Action::Versions => {
                 self.dialog = Some(Dialog::Versions {
                     server,
                     key,
                     labels: it.media.iter().map(menu::version_label).collect(),
-                })
+                });
             }
             Action::FileInfo => {
                 self.dialog = Some(Dialog::FileInfo {
                     title: it.title.clone(),
                     lines: menu::file_info(&it),
-                })
+                });
             }
             Action::Download => {
                 let Some(srv) = self.server(&server) else {
@@ -538,7 +538,7 @@ impl Plaivo {
     fn refresh_page(&mut self, cx: &mut Context<Self>) {
         match self.nav.last().cloned() {
             Some(Nav::Detail(server, key, _)) => {
-                self.navigate(Nav::Detail(server, key, self.season.clone()), false, cx)
+                self.navigate(Nav::Detail(server, key, self.season.clone()), false, cx);
             }
             Some(
                 nav @ (Nav::Library(..)

@@ -91,9 +91,8 @@ pub fn write_licenses(manifest: Option<&str>) {
         .map(|p| ((s(p, "name"), s(p, "version")), p))
         .collect();
 
-    let mut entries: Vec<(String, String, String, Vec<String>)> = manifest
-        .map(|m| manifest_entries(&licenses, m))
-        .unwrap_or_default();
+    let mut entries: Vec<(String, String, String, Vec<String>)> =
+        manifest.map_or_default(|m| manifest_entries(&licenses, m));
     let manifest_len = entries.len();
     for (name, version) in runtime_crates(&dir, &package, &target)
         .iter()

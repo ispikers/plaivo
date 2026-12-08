@@ -70,8 +70,7 @@ impl Media {
                 series.title.clone(),
                 self.season
                     .zip(self.episode)
-                    .map(|(s, e)| format!("S{s} · E{e}"))
-                    .unwrap_or_default(),
+                    .map_or_default(|(s, e)| format!("S{s} · E{e}")),
                 self.title.clone(),
             ]),
             None => self.title.clone(),

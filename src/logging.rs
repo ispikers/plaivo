@@ -37,19 +37,16 @@ pub fn span() -> Range<usize> {
 }
 
 pub fn lines(range: Range<usize>) -> Vec<(usize, String)> {
-    LINES
-        .lock()
-        .map(|b| {
-            let n = b.lines.len();
-            let at = |seq: usize| seq.saturating_sub(b.evicted).min(n);
-            b.lines
-                .range(at(range.start)..at(range.end))
-                .cloned()
-                .enumerate()
-                .map(|(i, line)| (b.evicted + at(range.start) + i, line))
-                .collect()
-        })
-        .unwrap_or_default()
+    LINES.lock().map_or_default(|b| {
+        let n = b.lines.len();
+        let at = |seq: usize| seq.saturating_sub(b.evicted).min(n);
+        b.lines
+            .range(at(range.start)..at(range.end))
+            .cloned()
+            .enumerate()
+            .map(|(i, line)| (b.evicted + at(range.start) + i, line))
+            .collect()
+    })
 }
 
 pub fn export() -> std::io::Result<PathBuf> {
@@ -128,8 +125,7 @@ pub fn init(debug: bool) {
 fn clock() -> String {
     let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
+        .map_or(0, |d| d.as_millis());
     let s = ms / 1000;
     format!(
         "{:02}:{:02}:{:02}.{:03}Z",

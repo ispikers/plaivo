@@ -128,7 +128,7 @@ pub fn seek_cancels_auto_skip(to: f64, start: f64, end: f64, auto_at: f64) -> bo
 
 pub fn countdown_left(seconds: u32, time: f64, anchor: &mut Option<f64>) -> f64 {
     let since = *anchor.insert(anchor.filter(|a| *a <= time).unwrap_or(time));
-    seconds.min(COUNTDOWN_MAX) as f64 - (time - since)
+    f64::from(seconds.min(COUNTDOWN_MAX)) - (time - since)
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
@@ -427,7 +427,7 @@ impl Settings {
 
     pub fn auto_skip_at(&self, marker: MarkerKind, start: f64) -> f64 {
         let delay = self.skip_rule(marker).1;
-        (start + delay.clamp(-SKIP_DELAY_MAX, SKIP_DELAY_MAX) as f64).max(0.0)
+        (start + f64::from(delay.clamp(-SKIP_DELAY_MAX, SKIP_DELAY_MAX))).max(0.0)
     }
 
     pub fn up_next_in(
@@ -437,7 +437,7 @@ impl Settings {
         credits: Option<f64>,
         anchor: &mut Option<f64>,
     ) -> Option<f64> {
-        let countdown = self.autoplay_countdown.min(COUNTDOWN_MAX) as f64;
+        let countdown = f64::from(self.autoplay_countdown.min(COUNTDOWN_MAX));
         let start = credits
             .filter(|c| *c > 0.0)
             .map_or(duration, |c| c.min(duration))
@@ -787,7 +787,7 @@ mod tests {
             .map(|&t| countdown_left(5, t, &mut anchor))
             .collect();
         assert_eq!(left, [5.0, 2.0, 5.0, 3.0, -6.0]);
-        assert_eq!(countdown_left(99, 0.0, &mut None), COUNTDOWN_MAX as f64);
+        assert_eq!(countdown_left(99, 0.0, &mut None), f64::from(COUNTDOWN_MAX));
     }
 
     #[test]
@@ -899,7 +899,11 @@ mod tests {
 
     #[test]
     fn libraries_reorder_within_their_server_and_hide() {
-        let keys = |v: &[&str]| v.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        let keys = |v: &[&str]| {
+            v.iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<_>>()
+        };
         let arranged = |s: &Settings, mut v: Vec<String>| {
             v.sort_by_key(|k| s.library_rank(k));
             v

@@ -6,26 +6,26 @@ pub fn local_time_in(secs: f64) -> String {
     use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
     let mut ft = FILETIME::default();
     // SAFETY: ft is a valid, writable FILETIME.
-    unsafe { GetSystemTimeAsFileTime(&mut ft) };
-    let ticks =
-        ((ft.dwHighDateTime as u64) << 32 | ft.dwLowDateTime as u64) + (secs.max(0.0) * 1e7) as u64;
+    unsafe { GetSystemTimeAsFileTime(&raw mut ft) };
+    let ticks = (u64::from(ft.dwHighDateTime) << 32 | u64::from(ft.dwLowDateTime))
+        + (secs.max(0.0) * 1e7) as u64;
     let ft = FILETIME {
         dwLowDateTime: ticks as u32,
         dwHighDateTime: (ticks >> 32) as u32,
     };
     let mut utc = SYSTEMTIME::default();
     // SAFETY: ft and utc are valid locals.
-    unsafe { FileTimeToSystemTime(&ft, &mut utc) };
+    unsafe { FileTimeToSystemTime(&raw const ft, &raw mut utc) };
     let mut st = SYSTEMTIME::default();
     // SAFETY: a null time zone means the current one; utc and st are valid locals.
-    unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut st) };
+    unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &raw const utc, &raw mut st) };
     let mut buf = [0u16; 64];
     // SAFETY: st is valid and buf.len() is the capacity GetTimeFormatEx may write.
     let n = unsafe {
         GetTimeFormatEx(
             std::ptr::null(),
             TIME_NOSECONDS,
-            &st,
+            &raw const st,
             std::ptr::null(),
             buf.as_mut_ptr(),
             buf.len() as i32,

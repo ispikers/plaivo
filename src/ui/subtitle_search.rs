@@ -108,8 +108,7 @@ impl Plaivo {
             .media
             .part
             .first()
-            .map(|p| (p.id, subtitle_keys(&p.stream)))
-            .unwrap_or_default();
+            .map_or_default(|p| (p.id, subtitle_keys(&p.stream)));
         let watching = key.clone();
         Self::bg(
             cx,
@@ -128,7 +127,7 @@ impl Plaivo {
                         .filter(|p| p.id == part)
                         .flat_map(|p| p.stream);
                     if let Some(new) = streams
-                        .filter(|s| s.is_external_subtitle())
+                        .filter(plaivo_core::plex::Stream::is_external_subtitle)
                         .find(|s| !before.contains(&s.key))
                     {
                         return Ok(Some(new));
@@ -145,7 +144,7 @@ impl Plaivo {
                 }
                 match r {
                     Ok(Some(st)) => {
-                        let url = this.player.server.as_ref().map(|s| s.media_url(&st.key)).unwrap_or_default();
+                        let url = this.player.server.as_ref().map_or_default(|s| s.media_url(&st.key));
                         if let Some(part) = this.player.media.part.first_mut() {
                             part.stream.push(st.clone());
                         }
@@ -200,36 +199,35 @@ impl Plaivo {
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_language_picker(cx))),
         );
         let dropdown = s.picking.then(|| {
-            let rows =
-                search_languages().enumerate().map(|(i, (name, code))| {
-                    let selected = code == current;
-                    div()
-                        .id(("sub-lang-option", i))
-                        .h(px(36.))
-                        .flex_none()
-                        .px(px(10.))
-                        .rounded(px(8.))
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .when(s.langs.highlight == Some(i), |d| d.bg(theme::tint(0.08)))
-                        .hover(|s| s.bg(theme::tint(0.08)))
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_size(px(14.))
-                                .font_weight(if selected {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .child(name),
-                        )
-                        .when(selected, |d| d.child(icon(Icon::Check, 18., theme::text())))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.search_subtitles(code.to_owned(), cx)
-                        }))
-                });
+            let rows = search_languages().enumerate().map(|(i, (name, code))| {
+                let selected = code == current;
+                div()
+                    .id(("sub-lang-option", i))
+                    .h(px(36.))
+                    .flex_none()
+                    .px(px(10.))
+                    .rounded(px(8.))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .when(s.langs.highlight == Some(i), |d| d.bg(theme::tint(0.08)))
+                    .hover(|s| s.bg(theme::tint(0.08)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(14.))
+                            .font_weight(if selected {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .child(name),
+                    )
+                    .when(selected, |d| d.child(icon(Icon::Check, 18., theme::text())))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.search_subtitles(code.to_owned(), cx);
+                    }))
+            });
             backdrop(
                 "sub-lang-backdrop",
                 cx.listener(|this, _, _, cx| {
@@ -301,7 +299,7 @@ impl Plaivo {
                         .is_some_and(|(item, res)| *item == self.player.key && *res == r.key);
                     let tags = [
                         r.provider_title.clone(),
-                        r.score.map(|s| format!("Score {s:.0}")).unwrap_or_default(),
+                        r.score.map_or_default(|s| format!("Score {s:.0}")),
                         if r.perfect_match {
                             "Perfect match".into()
                         } else {
@@ -359,7 +357,7 @@ impl Plaivo {
                             icon(Icon::Download, 20., theme::muted()).into_any_element()
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.download_subtitle(result.clone(), cx)
+                            this.download_subtitle(result.clone(), cx);
                         }))
                 }))
                 .child(scrollbar(&scroll))

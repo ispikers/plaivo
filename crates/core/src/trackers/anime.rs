@@ -41,7 +41,7 @@ impl<'a> Reader<'a> {
         let mut n = 0u64;
         for shift in (0..64).step_by(7) {
             let b = self.byte()?;
-            n |= ((b & 0x7f) as u64) << shift;
+            n |= u64::from(b & 0x7f) << shift;
             if b < 0x80 {
                 return Ok(n);
             }
@@ -98,7 +98,7 @@ impl Table<'_> {
             Vec::new()
         };
         let mut previous = 0i64;
-        for slot in out.iter_mut() {
+        for slot in &mut out {
             let tag = r.varint()?;
             if tag == 0 {
                 continue;
@@ -728,7 +728,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
+    #[ignore = "downloads the live anime ID mappings"]
     fn live_anime_mappings() {
         let dir = std::env::temp_dir().join(format!("plaivo-mappings-{}", std::process::id()));
         let _cleanup = std::mem::DropGuard::new(dir.clone(), |d| {

@@ -305,7 +305,7 @@ fn profile_language(v: &Value) -> String {
         Value::Array(a) => a.first().and_then(Value::as_str),
         _ => None,
     };
-    first.map(canonical).unwrap_or_default()
+    first.map_or_default(canonical)
 }
 
 fn from_profile(json: &Value) -> LanguagePrefs {
@@ -490,11 +490,7 @@ pub fn share_with_new_server(
 ) -> R<()> {
     let generation = next_generation();
     let other = jellyfin.iter().find(|s| s.id != added.id);
-    match account(
-        c,
-        plex_token,
-        other.map(std::slice::from_ref).unwrap_or(&[]),
-    )? {
+    match account(c, plex_token, other.map_or(&[], std::slice::from_ref))? {
         Some(p) => save(c, None, std::slice::from_ref(added), &p, generation),
         None => Ok(()),
     }
@@ -927,7 +923,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
+    #[ignore = "reads the owner's Plex config and calls plex.tv"]
     fn live_plex_account_prefs() {
         let account: crate::Account =
             crate::store::read_json(&crate::store::config_dir().join("config.json"))

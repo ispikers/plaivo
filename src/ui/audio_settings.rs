@@ -194,7 +194,7 @@ impl Plaivo {
             .child(
                 nav_row("audio-language", Icon::Volume, "Audio language", audio).on_click(
                     cx.listener(|this, _, _, cx| {
-                        this.navigate(Nav::Settings(Some(Category::AudioLanguage)), true, cx)
+                        this.navigate(Nav::Settings(Some(Category::AudioLanguage)), true, cx);
                     }),
                 ),
             )
@@ -206,7 +206,7 @@ impl Plaivo {
                     subtitles,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.navigate(Nav::Settings(Some(Category::SubtitleLanguage)), true, cx)
+                    this.navigate(Nav::Settings(Some(Category::SubtitleLanguage)), true, cx);
                 })),
             )
             .child(

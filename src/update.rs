@@ -9,7 +9,7 @@ use velopack::{UpdateCheck, UpdateInfo, UpdateManager, VelopackApp};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const REPO: &str = "https://github.com/ispikers/plaivo";
 const FIRST_CHECK: Duration = Duration::from_secs(30);
-const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+const CHECK_EVERY: Duration = Duration::from_hours(1);
 
 // Velopack's hooks exit the process; a normal launch returns.
 pub fn run_installer_hooks() -> Option<String> {
@@ -82,7 +82,7 @@ impl Update {
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(FIRST_CHECK).await;
                     while this
-                        .update(cx, |this, cx| this.check_for_updates(cx))
+                        .update(cx, super::app::Plaivo::check_for_updates)
                         .is_ok()
                     {
                         cx.background_executor().timer(CHECK_EVERY).await;

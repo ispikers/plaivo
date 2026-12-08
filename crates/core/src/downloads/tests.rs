@@ -79,7 +79,7 @@ fn handle(stream: TcpStream, handler: &Handler, log: &Log) -> std::io::Result<()
                 range = v
                     .trim()
                     .strip_prefix("bytes=")
-                    .and_then(|r| r.trim_end_matches('-').parse().ok())
+                    .and_then(|r| r.trim_end_matches('-').parse().ok());
             }
             "content-length" => len = v.trim().parse().unwrap_or(0),
             _ => {}
@@ -1022,6 +1022,7 @@ fn auto_remove_watched_and_replay_when_reachable() {
 #[test]
 #[ignore = "reads the owner's Plex config and a real server (GET only)"]
 fn live_plex_range_read() {
+    const MB: u64 = 1 << 20;
     let account: crate::Account =
         store::read_json(&store::config_dir().join("config.json")).expect("Plaivo config.json");
     let client = Client::new(account.client_id.clone());
@@ -1050,7 +1051,6 @@ fn live_plex_range_read() {
         .expect("no reachable Plex server with a playable item");
     let part = &item.media[0].part[0];
     let url = srv.media_url(&part.key);
-    const MB: u64 = 1 << 20;
     let dir = std::env::temp_dir().join(format!("plaivo-live-range-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join(format!(

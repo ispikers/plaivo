@@ -95,7 +95,7 @@ impl WatchTogether {
         let gate = alive.clone();
         let notify = move |u| {
             if gate.load(Ordering::Relaxed) {
-                notify(u)
+                notify(u);
             }
         };
         let base = Instant::now();
@@ -134,71 +134,71 @@ impl WatchTogether {
     }
 
     pub fn create(&self) {
-        self.send(Cmd::Create)
+        self.send(Cmd::Create);
     }
 
     pub fn join(&self, code: &str, create: bool) {
-        self.send(Cmd::Join(code.into(), create))
+        self.send(Cmd::Join(code.into(), create));
     }
 
     pub fn leave(&self) {
-        self.send(Cmd::Leave)
+        self.send(Cmd::Leave);
     }
 
     pub fn update_player(&self, epoch: i64, feed: PlayerFeed) {
-        self.send(Cmd::Feed(epoch, feed))
+        self.send(Cmd::Feed(epoch, feed));
     }
 
     pub fn detach_player(&self) {
-        self.send(Cmd::Detach)
+        self.send(Cmd::Detach);
     }
 
     pub fn set_match(&self, epoch: i64, m: Match) {
-        self.send(Cmd::Match(epoch, m))
+        self.send(Cmd::Match(epoch, m));
     }
 
     pub fn set_offset(&self, offset_ms: i64) {
-        self.send(Cmd::Offset(offset_ms))
+        self.send(Cmd::Offset(offset_ms));
     }
 
     pub fn play(&self) {
-        self.send(Cmd::Play)
+        self.send(Cmd::Play);
     }
 
     pub fn pause(&self) {
-        self.send(Cmd::Pause)
+        self.send(Cmd::Pause);
     }
 
     pub fn seek(&self, position_ms: i64) {
-        self.send(Cmd::Seek(position_ms))
+        self.send(Cmd::Seek(position_ms));
     }
 
     pub fn set_rate(&self, rate: f64) {
-        self.send(Cmd::Rate(rate))
+        self.send(Cmd::Rate(rate));
     }
 
     pub fn set_media(&self, media: Media, position_ms: i64) {
-        self.send(Cmd::SetMedia(Box::new(media), position_ms))
+        self.send(Cmd::SetMedia(Box::new(media), position_ms));
     }
 
     pub fn set_control(&self, mode: Control) {
-        self.send(Cmd::Control(mode))
+        self.send(Cmd::Control(mode));
     }
 
     pub fn transfer_host(&self, peer_id: &str) {
-        self.send(Cmd::TransferHost(peer_id.into()))
+        self.send(Cmd::TransferHost(peer_id.into()));
     }
 
     pub fn kick(&self, peer_id: &str) {
-        self.send(Cmd::Kick(peer_id.into()))
+        self.send(Cmd::Kick(peer_id.into()));
     }
 
     pub fn lock(&self, locked: bool) {
-        self.send(Cmd::Lock(locked))
+        self.send(Cmd::Lock(locked));
     }
 
     pub fn end(&self) {
-        self.send(Cmd::End)
+        self.send(Cmd::End);
     }
 }
 
@@ -319,7 +319,7 @@ impl Io {
         let re = cmd.wire_type();
         let starting = matches!(cmd, Cmd::Create | Cmd::Join(..));
         let result = match cmd {
-            Cmd::Create => self.party.start(Request::Create, now).map(|_| {
+            Cmd::Create => self.party.start(Request::Create, now).map(|()| {
                 let urls: Vec<String> = self.relays.list.iter().map(|r| r.url.clone()).collect();
                 let race = urls.len() > 1;
                 self.connect(urls, race);
@@ -327,7 +327,7 @@ impl Io {
             Cmd::Join(code, create) => {
                 self.party
                     .start(Request::Join { code, create }, now)
-                    .map(|_| {
+                    .map(|()| {
                         self.refreshed = false;
                         self.route_join();
                     })

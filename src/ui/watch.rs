@@ -69,7 +69,7 @@ impl Plaivo {
         let code = self.watch.code.clone();
         let join_typed = cx.listener(move |this, _, _, cx| {
             let text = this.watch.code.read(cx).text().to_owned();
-            this.watch_join(text, false, cx)
+            this.watch_join(text, false, cx);
         });
         let recent = self.settings.watch_rooms.clone();
         div()
@@ -115,7 +115,7 @@ impl Plaivo {
                             row(("watch-recent", i), Some(Icon::Group), label, "").child(
                                 pill(("watch-recent-join", i), "Join", None, false).on_click(
                                     cx.listener(move |this, _, _, cx| {
-                                        this.watch_join(c.clone(), true, cx)
+                                        this.watch_join(c.clone(), true, cx);
                                     }),
                                 ),
                             )
@@ -207,7 +207,7 @@ impl Plaivo {
                                     move |_, _, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(
                                             copy.clone(),
-                                        ))
+                                        ));
                                     },
                                 ),
                             )
@@ -244,7 +244,7 @@ impl Plaivo {
                             .child(
                                 pill("watch-mismatch-play", "Play anyway", None, true).on_click(
                                     cx.listener(|this, _, _, cx| {
-                                        this.watch_answer_mismatch(true, cx)
+                                        this.watch_answer_mismatch(true, cx);
                                     }),
                                 ),
                             ),
@@ -266,7 +266,7 @@ impl Plaivo {
                                 r.child(
                                     pill("watch-offset-hint", format!("Use {}", secs(delta)), None, false)
                                         .on_click(cx.listener(move |this, _, _, _| {
-                                            this.watch_call(|wt| wt.set_offset(delta))
+                                            this.watch_call(|wt| wt.set_offset(delta));
                                         })),
                                 )
                             })
@@ -274,7 +274,7 @@ impl Plaivo {
                                 r.child(
                                     pill("watch-offset-reset", "Reset", None, false).on_click(
                                         cx.listener(|this, _, _, _| {
-                                            this.watch_call(|wt| wt.set_offset(0))
+                                            this.watch_call(|wt| wt.set_offset(0));
                                         }),
                                     ),
                                 )
@@ -308,15 +308,15 @@ impl Plaivo {
                                             Control::Host
                                         } else {
                                             Control::Everyone
-                                        })
-                                    })
+                                        });
+                                    });
                                 },
                             )),
                         )
                         .child(
                             toggle_row("watch-lock", "Lock room", "No one else can join.", locked)
                                 .on_click(cx.listener(move |this, _, _, _| {
-                                    this.watch_call(|wt| wt.lock(!locked))
+                                    this.watch_call(|wt| wt.lock(!locked));
                                 })),
                         )
                         .child(
@@ -328,7 +328,7 @@ impl Plaivo {
                             )
                             .child(
                                 pill("watch-end-button", "End", None, false).on_click(
-                                    cx.listener(|this, _, _, _| this.watch_call(|wt| wt.end())),
+                                    cx.listener(|this, _, _, _| this.watch_call(plaivo_core::watch_together::WatchTogether::end)),
                                 ),
                             ),
                         ),

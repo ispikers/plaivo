@@ -308,7 +308,7 @@ impl Party {
                     .ok_or_else(|| PartyError::local(ErrorCode::InvalidCode))?,
                 create,
             },
-            r => r,
+            Request::Create => Request::Create,
         };
         self.reset();
         self.away = false;
@@ -359,7 +359,7 @@ impl Party {
         match self.state.connection {
             Connection::Connecting => self.fail(PartyError::local(ErrorCode::Unreachable)),
             Connection::Reconnecting if self.answer_by.is_some() && !self.open => {
-                self.attempt_failed(now)
+                self.attempt_failed(now);
             }
             _ => {}
         }
@@ -413,7 +413,7 @@ impl Party {
                 action,
                 media,
             } if self.state.connection == Connection::Connected => {
-                self.on_room(*room, action, media, now)
+                self.on_room(*room, action, media, now);
             }
             ServerMsg::Error(e) => self.on_error(e.into(), now),
             ServerMsg::Closed(reason) if self.state.connection == Connection::Connected => {
@@ -511,10 +511,9 @@ impl Party {
         }
         let new_epoch = self.epoch != Some(room.epoch);
         let media = match (new_epoch, media) {
-            (false, _) => None,
+            (false, _) | (true, None) => None,
             (true, Some(Value::Null)) => Some(None),
             (true, Some(v)) => Media::parse(v).map(Some),
-            (true, None) => None,
         };
         if new_epoch && media.is_none() {
             self.send(ClientMsg::Leave);
@@ -778,11 +777,11 @@ impl Party {
                 self.end(EndReason::Left, None);
             }
             Connection::Reconnecting if self.open => {
-                self.keep_for_answer(|p| p.end(EndReason::Left, None))
+                self.keep_for_answer(|p| p.end(EndReason::Left, None));
             }
             Connection::Reconnecting => self.end(EndReason::Left, None),
             Connection::Connecting if self.open => {
-                self.keep_for_answer(|p| p.fail(PartyError::local(ErrorCode::Cancelled)))
+                self.keep_for_answer(|p| p.fail(PartyError::local(ErrorCode::Cancelled)));
             }
             Connection::Connecting => self.fail(PartyError::local(ErrorCode::Cancelled)),
             _ => {}

@@ -475,8 +475,7 @@ fn hub_rows<'a>(
                     o.resume == resume
                         && (resume || (o.server == server && o.key == h.key && o.title == h.title))
                 })
-                .map(|o| o.scroll.clone())
-                .unwrap_or_default();
+                .map_or_default(|o| o.scroll.clone());
             let items = h
                 .metadata
                 .iter()
@@ -598,7 +597,7 @@ impl Plaivo {
                 InputEvent::Changed(q) => this.search_debounced(q.to_string(), cx),
                 InputEvent::Submit(q) => {
                     this.search_task = None;
-                    this.search(q.to_string(), cx)
+                    this.search(q.to_string(), cx);
                 }
             },
         )
@@ -621,10 +620,7 @@ impl Plaivo {
         cx.spawn(async move |this, cx| {
             while downloads_rx.next().await.is_some() {
                 while downloads_rx.try_recv().is_ok() {}
-                if this
-                    .update(cx, |this, cx| this.downloads_changed(cx))
-                    .is_err()
-                {
+                if this.update(cx, Plaivo::downloads_changed).is_err() {
                     break;
                 }
             }
@@ -726,18 +722,21 @@ impl Plaivo {
             player: Player::default(),
         };
         // Quit instead of closing: closing would release this entity, and its on_app_quit hook (stop report, saves) would never run.
-        window.on_window_should_close(cx, |_window, cx| {
-            log::info!("window closed, shutting down");
-            // Shutdown (stop report, mpv teardown) takes a moment; with mpv gone the window would show through.
-            #[cfg(windows)]
-            if let Ok(h) = _window.window_handle() {
-                crate::video_host::hide_window(h.as_raw());
-            }
-            #[cfg(target_os = "macos")]
-            cx.hide();
-            cx.quit();
-            false
-        });
+        window.on_window_should_close(
+            cx,
+            |#[cfg_attr(not(windows), expect(unused_variables))] window, cx| {
+                log::info!("window closed, shutting down");
+                // Shutdown (stop report, mpv teardown) takes a moment; with mpv gone the window would show through.
+                #[cfg(windows)]
+                if let Ok(h) = window.window_handle() {
+                    crate::video_host::hide_window(h.as_raw());
+                }
+                #[cfg(target_os = "macos")]
+                cx.hide();
+                cx.quit();
+                false
+            },
+        );
         // Saved once at quit, not on every resize step.
         let placement = Rc::new(RefCell::new(crate::placement::current(window, cx)));
         let update_placement = {
@@ -865,11 +864,7 @@ impl Plaivo {
     }
 
     pub fn downloads_changed(&mut self, cx: &mut Context<Self>) {
-        let entries = self
-            .downloads
-            .as_ref()
-            .map(|d| d.snapshot())
-            .unwrap_or_default();
+        let entries = self.downloads.as_ref().map_or_default(|d| d.snapshot());
         let detail_before = (self.page == Page::Detail).then(|| self.detail_download_states());
         let changed = entries != self.download_entries;
         if changed {
@@ -885,11 +880,7 @@ impl Plaivo {
             .iter()
             .map(|(s, it)| (s.as_str(), it.rating_key.as_str())));
         if library_changed {
-            self.offline = self
-                .downloads
-                .as_ref()
-                .map(|d| d.library())
-                .unwrap_or_default();
+            self.offline = self.downloads.as_ref().map_or_default(|d| d.library());
             self.offline_cards =
                 crate::ui::downloads::offline_cards(&self.offline, &self.settings.card_prefs());
         }
@@ -1193,7 +1184,7 @@ impl Plaivo {
         }
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SPLASH_TIMEOUT).await;
-            this.update(cx, |this, cx| this.finish_splash(cx)).ok();
+            this.update(cx, Plaivo::finish_splash).ok();
         })
         .detach();
     }
@@ -1560,7 +1551,7 @@ impl Plaivo {
         self.probe = Some((kept, total, false));
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PROBE_WAIT).await;
-            this.update(cx, |this, cx| this.probe_deadline(cx)).ok();
+            this.update(cx, Plaivo::probe_deadline).ok();
         })
         .detach();
         for res in resources {
@@ -2057,7 +2048,7 @@ impl Plaivo {
                         }
                     }
                     Err(e) if is_home && !this.home_ready && this.home_rows.is_empty() => {
-                        let name = this.server(&sid).map(|x| x.name).unwrap_or_default();
+                        let name = this.server(&sid).map_or_default(|x| x.name);
                         this.home_error = Some(format!("Could not reach {name}: {e}").into());
                         this.fail_splash(cx);
                     }
@@ -2121,7 +2112,7 @@ impl Plaivo {
         let Some(row) = row else {
             return;
         };
-        let (scroll, slide) = old.map(|o| (o.scroll, o.slide)).unwrap_or_default();
+        let (scroll, slide) = old.map_or_default(|o| (o.scroll, o.slide));
         self.hubs.insert(
             0,
             Hub {
@@ -2248,8 +2239,7 @@ impl Plaivo {
             .sections
             .iter()
             .find(|s| s.server == server && s.key == section)
-            .map(|s| s.kind)
-            .unwrap_or_default();
+            .map_or_default(|s| s.kind);
         let key = (server, section.clone());
         if self.lib_hubs_for != key {
             self.lib_hubs = None;
@@ -2269,7 +2259,7 @@ impl Plaivo {
                             hubs.iter().map(|h| (key.0.as_str(), h)),
                             this.lib_hubs.as_deref().unwrap_or_default(),
                             &this.settings.card_prefs(),
-                        ))
+                        ));
                     }
                     Err(e) => {
                         this.lib_hubs.get_or_insert_default();
@@ -2571,7 +2561,7 @@ impl Plaivo {
                 }
                 match r {
                     Ok((it, seasons)) if wanted.1 == it.rating_key => {
-                        this.apply_detail(&server, it, seasons, cx)
+                        this.apply_detail(&server, it, seasons, cx);
                     }
                     Ok(_) => {}
                     Err(e) => this.toast(format!("Could not load details: {e}"), cx),
@@ -2697,11 +2687,7 @@ impl Plaivo {
             .iter()
             .map(|x| Card {
                 resume: true,
-                subtitle: x
-                    .duration
-                    .map(plex::fmt_duration)
-                    .unwrap_or_default()
-                    .into(),
+                subtitle: x.duration.map_or_default(plex::fmt_duration).into(),
                 ..card_for(x, true, server, &prefs)
             })
             .collect();
@@ -2739,8 +2725,7 @@ impl Plaivo {
             .detail
             .as_mut()
             .filter(|d| same_show || d.item.rating_key == it.rating_key)
-            .map(|d| std::mem::take(&mut d.related))
-            .unwrap_or_default();
+            .map_or_default(|d| std::mem::take(&mut d.related));
         let fresh = related.is_empty();
         let mut view = DetailView {
             logo,
@@ -2969,7 +2954,7 @@ impl Plaivo {
                                         .collect(),
                                 )
                             })
-                            .collect()
+                            .collect();
                     }
                     Err(e) => log::debug!("related for {key}: {e}"),
                 }

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-const TOUCH_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+const TOUCH_AFTER: Duration = Duration::from_hours(24);
 
 static DIRS: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
 
@@ -157,7 +157,7 @@ impl Writes {
 
 pub(crate) fn fnv1a(key: &str) -> u64 {
     key.bytes().fold(0xcbf29ce484222325, |h, b| {
-        (h ^ b as u64).wrapping_mul(0x100000001b3)
+        (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
     })
 }
 

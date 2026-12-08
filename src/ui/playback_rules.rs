@@ -192,7 +192,7 @@ impl Plaivo {
                 _ => d.rule.quality = id.map(|kbps| kbps.parse().unwrap_or(0)),
             },
             cx,
-        )
+        );
     }
 
     fn picker(
