@@ -2680,10 +2680,7 @@ mod tests {
         assert_eq!(core.tracked.lock().unwrap().get(&id).unwrap().1, None);
         core.scrobble("nowhere", "1", PlayState::Stopped, 0, 1000);
         assert!(core.tracked.lock().unwrap().is_empty());
-        core.tracked
-            .lock()
-            .unwrap()
-            .insert(id, (episode, None));
+        core.tracked.lock().unwrap().insert(id, (episode, None));
         core.account.lock().unwrap().token = Some("t".into());
         core.settings.lock().unwrap().home_server = "p1".into();
         let sam = super::PlexUser {

@@ -726,10 +726,7 @@ impl Plaivo {
                                     .items_end()
                                     .gap(px(8.))
                                     .child(
-                                        div()
-                                            .text_size(px(22.))
-                                            .line_height(px(22.))
-                                            .child(title),
+                                        div().text_size(px(22.)).line_height(px(22.)).child(title),
                                     )
                                     .when(!source.is_empty(), |d| {
                                         // 1px lifts the smaller font onto the title's baseline.
