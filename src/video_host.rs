@@ -266,8 +266,8 @@ mod imp {
                 ),
                 Some(r) => (
                     NSRect::new(
-                        NSPoint::new(r.x as f64, r.bottom as f64),
-                        NSSize::new(r.w as f64, r.h as f64),
+                        NSPoint::new(f64::from(r.x), f64::from(r.bottom)),
+                        NSSize::new(f64::from(r.w), f64::from(r.h)),
                     ),
                     NSAutoresizingMaskOptions::ViewMaxXMargin
                         | NSAutoresizingMaskOptions::ViewMaxYMargin,

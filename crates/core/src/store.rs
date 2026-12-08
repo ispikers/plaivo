@@ -36,9 +36,10 @@ pub fn cache_dir() -> PathBuf {
     #[cfg(windows)]
     let base = config_dir();
     #[cfg(target_os = "macos")]
-    let base = std::env::var_os("HOME")
-        .map(|h| PathBuf::from(h).join("Library/Caches/Plaivo"))
-        .unwrap_or_else(|| config_dir().join("cache"));
+    let base = std::env::var_os("HOME").map_or_else(
+        || config_dir().join("cache"),
+        |h| PathBuf::from(h).join("Library/Caches/Plaivo"),
+    );
     #[cfg(not(any(windows, target_os = "macos")))]
     let base = config_dir().join("cache");
     base.join("cache")

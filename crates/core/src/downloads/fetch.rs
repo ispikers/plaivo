@@ -165,8 +165,8 @@ pub(crate) fn free_space(dir: &Path) -> Option<u64> {
     // SAFETY: statvfs is plain data, so all zeroes is a valid value.
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
     // SAFETY: path is NUL-terminated and st is writable.
-    (unsafe { libc::statvfs(path.as_ptr(), &mut st) } == 0)
-        .then(|| st.f_bavail as u64 * st.f_frsize as u64)
+    (unsafe { libc::statvfs(path.as_ptr(), &raw mut st) } == 0)
+        .then(|| u64::from(st.f_bavail) * st.f_frsize as u64)
 }
 
 #[cfg(not(any(windows, unix)))]
