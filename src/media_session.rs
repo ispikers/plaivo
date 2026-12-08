@@ -80,6 +80,7 @@ mod imp {
             let on = Arc::new(on);
             let pressed = on.clone();
             let smtc = || -> Result<SystemMediaTransportControls> {
+                // SAFETY: the HWND is GPUI's live top-level window.
                 let smtc: SystemMediaTransportControls = unsafe {
                     factory::<SystemMediaTransportControls, ISystemMediaTransportControlsInterop>()?
                         .GetForWindow(HWND(h.hwnd.get() as _))?
@@ -193,6 +194,7 @@ mod imp {
     use std::rc::Rc;
 
     #[link(name = "MediaPlayer", kind = "framework")]
+    // SAFETY: MediaPlayer exports these as NSString constants that live for the whole process.
     unsafe extern "C" {
         static MPMediaItemPropertyTitle: &'static NSString;
         static MPMediaItemPropertyArtist: &'static NSString;
@@ -236,6 +238,7 @@ mod imp {
             on: impl Fn(Command) + Send + Sync + 'static,
         ) -> Result<Self, String> {
             let on = Rc::new(on);
+            // SAFETY: the selectors and argument types match MPRemoteCommandCenter, which copies each handler.
             unsafe {
                 let center: *mut AnyObject =
                     msg_send![class(c"MPRemoteCommandCenter"), sharedCommandCenter];
@@ -292,6 +295,7 @@ mod imp {
 
         fn set_transport_enabled(&self, enabled: bool) {
             for command in self.transport {
+                // SAFETY: command is a live MPRemoteCommand owned by the shared command center.
                 unsafe {
                     let _: () = msg_send![command, setEnabled: enabled];
                 }
@@ -302,6 +306,7 @@ mod imp {
             if !self.has_item {
                 return;
             }
+            // SAFETY: dataWithBytes copies the bytes, and the handler block keeps image alive.
             self.artwork = autoreleasepool(|_| unsafe {
                 let data: *mut AnyObject = msg_send![
                     class(c"NSData"),
@@ -326,6 +331,7 @@ mod imp {
             if !self.has_item {
                 return;
             }
+            // SAFETY: next and previous are live MPRemoteCommands owned by the shared command center.
             unsafe {
                 let _: () = msg_send![self.next, setEnabled: s.next];
                 let _: () = msg_send![self.previous, setEnabled: s.previous];
@@ -335,6 +341,7 @@ mod imp {
 
         pub fn clear(&mut self) {
             self.has_item = false;
+            // SAFETY: setNowPlayingInfo accepts nil; next and previous are live shared MPRemoteCommands.
             unsafe {
                 let center: *mut AnyObject =
                     msg_send![class(c"MPNowPlayingInfoCenter"), defaultCenter];
@@ -348,6 +355,7 @@ mod imp {
 
         fn publish(&self) {
             let s = &self.state;
+            // SAFETY: every key is a MediaPlayer constant and every value a live NSString, NSNumber or artwork.
             autoreleasepool(|_| unsafe {
                 let info: *mut AnyObject = msg_send![class(c"NSMutableDictionary"), dictionary];
                 let set = |key: &NSString, value: *const AnyObject| {

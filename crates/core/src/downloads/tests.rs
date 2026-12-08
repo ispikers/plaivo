@@ -1,6 +1,7 @@
 use super::*;
 use crate::plex::Backend;
 use serde_json::{Value, json};
+use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::AtomicU32;
@@ -100,7 +101,7 @@ fn handle(stream: TcpStream, handler: &Handler, log: &Log) -> std::io::Result<()
         resp.body.len()
     );
     for (k, v) in &resp.headers {
-        head.push_str(&format!("{k}: {v}\r\n"));
+        let _ = write!(head, "{k}: {v}\r\n");
     }
     head.push_str("\r\n");
     let mut out = stream;

@@ -1024,8 +1024,8 @@ impl Plaivo {
         self.failed.contains(&self.image_key)
     }
 
-    pub fn image(&mut self, thumb: &Option<Thumb>, shape: Shape) -> Option<Arc<RenderImage>> {
-        let t = thumb.as_ref()?;
+    pub fn image(&mut self, thumb: Option<&Thumb>, shape: Shape) -> Option<Arc<RenderImage>> {
+        let t = thumb?;
         let size = self.size_for(shape);
         image_key(&mut self.image_key, t, size);
         if let Some(img) = self.lru.get(&self.image_key) {
@@ -1075,7 +1075,7 @@ impl Plaivo {
     }
 
     // Fetches without a fade-in, so its arrival doesn't animate frames while it's off screen.
-    pub fn prefetch(&mut self, thumb: &Option<Thumb>, shape: Shape) {
+    pub fn prefetch(&mut self, thumb: Option<&Thumb>, shape: Shape) {
         if thumb.is_some() {
             self.image(thumb, shape);
             self.arrivals.remove(&self.image_key);
@@ -1148,8 +1148,8 @@ impl Plaivo {
         cx.notify();
     }
 
-    fn image_settled(&self, thumb: &Option<Thumb>, shape: Shape) -> bool {
-        thumb.as_ref().is_none_or(|t| {
+    fn image_settled(&self, thumb: Option<&Thumb>, shape: Shape) -> bool {
+        thumb.is_none_or(|t| {
             let mut key = String::new();
             image_key(&mut key, t, self.size_for(shape));
             self.lru.contains(&key)
@@ -1237,14 +1237,14 @@ impl Plaivo {
                     .map(|c| (c.thumb.clone(), shape)),
             );
         }
-        wanted.retain(|(thumb, shape)| !self.image_settled(thumb, *shape));
+        wanted.retain(|(thumb, shape)| !self.image_settled(thumb.as_ref(), *shape));
         if wanted.is_empty() {
             return self.finish_splash(cx);
         }
         log::debug!("splash: waiting for {} home image(s)", wanted.len());
         // Home isn't rendered behind the splash, so re-queue anything dropped since build_home (e.g. by discovery clearing `failed`).
         for (thumb, shape) in &wanted {
-            self.image(thumb, *shape);
+            self.image(thumb.as_ref(), *shape);
         }
     }
 
@@ -1685,7 +1685,7 @@ impl Plaivo {
         if self.server(id).is_none() {
             return;
         }
-        self.settings.home_server = id.to_owned();
+        id.clone_into(&mut self.settings.home_server);
         self.save_settings_soon(cx);
         self.home_ready = false;
         self.load_home(cx);
@@ -2177,7 +2177,7 @@ impl Plaivo {
         self.apply_continue();
         self.home_ready = true;
         for c in self.hero.clone().iter().take(2) {
-            self.image(&c.thumb, Shape::Backdrop);
+            self.image(c.thumb.as_ref(), Shape::Backdrop);
         }
         if let Some((shape, firsts)) = self.hubs.first().map(|h| {
             (
@@ -2190,7 +2190,7 @@ impl Plaivo {
             )
         }) {
             for c in firsts {
-                self.image(&c.thumb, shape);
+                self.image(c.thumb.as_ref(), shape);
             }
         }
         if self.hero_task.is_none() {

@@ -267,6 +267,7 @@ pub fn wheel_lines_per_notch() -> f32 {
         SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
     };
     let mut per_notch: u32 = 3;
+    // SAFETY: SPI_GETWHEELSCROLLLINES writes one u32 into per_notch.
     unsafe { SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, (&raw mut per_notch).cast(), 0) };
     per_notch.max(1) as f32
 }
@@ -703,7 +704,7 @@ impl Plaivo {
             .collect()
     }
 
-    pub fn picture(&mut self, thumb: &Option<crate::app::Thumb>, shape: Shape) -> Option<Img> {
+    pub fn picture(&mut self, thumb: Option<&crate::app::Thumb>, shape: Shape) -> Option<Img> {
         let im = self.image(thumb, shape)?;
         Some(img(im).opacity(self.image_alpha()))
     }
@@ -720,7 +721,10 @@ impl Plaivo {
         let art_w = width - 2. * pad;
         let art_h = art_height(width, wide, pad);
         let check = card.watched && self.settings.watched_indicators;
-        let image = self.picture(&card.thumb, if wide { Shape::Wide } else { Shape::Poster });
+        let image = self.picture(
+            card.thumb.as_ref(),
+            if wide { Shape::Wide } else { Shape::Poster },
+        );
         let placeholder = card.key.is_empty();
         let no_art =
             image.is_none() && !placeholder && (card.thumb.is_none() || self.last_image_failed());

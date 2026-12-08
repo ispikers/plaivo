@@ -79,9 +79,9 @@ impl Clock {
             offset_ms: server_time - (sent_at + rtt / 2),
             rtt_ms: rtt,
         };
-        let stepped = self
-            .best()
-            .is_some_and(|b| (sample.offset_ms - b.offset_ms).abs() > (rtt + b.rtt_ms) / 2 + 100);
+        let stepped = self.best().is_some_and(|b| {
+            (sample.offset_ms - b.offset_ms).abs() > i64::midpoint(rtt, b.rtt_ms) + 100
+        });
         if stepped {
             self.window.clear();
         }

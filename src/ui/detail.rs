@@ -248,9 +248,9 @@ impl Plaivo {
         let user_stars = Some(menu::stars(it)).filter(|&s| s > 0);
         let menu_key = it.rating_key.clone();
         let page_menu = (server.to_string(), it.rating_key.clone());
-        let backdrop = self.picture(&art, Shape::Backdrop);
+        let backdrop = self.picture(art.as_ref(), Shape::Backdrop);
         let logo = self
-            .image(&logo, Shape::Logo)
+            .image(logo.as_ref(), Shape::Logo)
             .map(|im| (im, self.image_alpha()));
         let bg = theme::bg();
         let episode_cards = std::mem::take(&mut self.episodes);
@@ -287,7 +287,7 @@ impl Plaivo {
                 .into_any_element(),
         };
         let title_el = if person {
-            let photo = self.picture(&photo, Shape::Poster);
+            let photo = self.picture(photo.as_ref(), Shape::Poster);
             div()
                 .flex()
                 .items_end()
@@ -617,7 +617,7 @@ impl Plaivo {
                     .iter()
                     .find(|x| *x.rating_key == *s.id)
                     .and_then(|x| crate::app::thumb(&server, &x.thumb));
-                let image = self.picture(&art, Shape::Poster);
+                let image = self.picture(art.as_ref(), Shape::Poster);
                 div()
                     .id(("season-tab", i))
                     .flex()
@@ -764,7 +764,7 @@ impl Plaivo {
     }
 
     fn cast_card(&mut self, i: usize, p: &CastMember, cx: &mut Context<Self>) -> AnyElement {
-        let image = self.picture(&p.thumb, Shape::Poster);
+        let image = self.picture(p.thumb.as_ref(), Shape::Poster);
         let side = CAST_W - 6.;
         let person = (!p.id.is_empty())
             .then(|| Nav::Person(p.server.to_string(), p.id.clone(), p.name.to_string()));
@@ -829,7 +829,7 @@ impl Plaivo {
         trailing: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let image = self.picture(&e.thumb, Shape::Wide);
+        let image = self.picture(e.thumb.as_ref(), Shape::Wide);
         let (server, key) = (e.server.clone(), e.key.clone());
         let (menu_server, menu_key) = (server.clone(), key.clone());
         let check = e.watched && self.settings.watched_indicators;

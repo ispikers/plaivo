@@ -858,7 +858,7 @@ impl Plaivo {
             move || {
                 let bytes = match (local, url) {
                     (Some(file), _) => std::fs::read(file).map_err(|e| e.to_string()),
-                    (None, Some(url)) => c.fetch(&url).map_err(|e| e.to_string()),
+                    (None, Some(url)) => c.fetch(&url).map_err(|e| e.clone()),
                     (None, None) => Err("no poster url".into()),
                 };
                 bytes
@@ -1060,7 +1060,7 @@ impl Plaivo {
     }
 
     pub fn set_shader(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.player.shader = id.to_owned();
+        id.clone_into(&mut self.player.shader);
         self.sync_shader(cx);
     }
 
@@ -1626,7 +1626,7 @@ impl Plaivo {
         p.active = true;
         p.opening = false;
         p.switching = false;
-        p.key = key.to_owned();
+        key.clone_into(&mut p.key);
         p.duration = duration;
         p.time = start_at.unwrap_or(0.0);
         p.paused = false;
@@ -1642,7 +1642,7 @@ impl Plaivo {
         p.advancing = false;
         p.shader = self.settings.shader_for(library).to_owned();
         p.quality = self.settings.quality_for(library);
-        p.library = library.to_owned();
+        library.clone_into(&mut p.library);
         p.local = false;
         p.transcode_audio = None;
         p.burned_sub = None;

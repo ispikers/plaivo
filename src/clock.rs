@@ -5,6 +5,7 @@ pub fn local_time_in(secs: f64) -> String {
     use windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
     use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
     let mut ft = FILETIME::default();
+    // SAFETY: ft is a valid, writable FILETIME.
     unsafe { GetSystemTimeAsFileTime(&mut ft) };
     let ticks =
         ((ft.dwHighDateTime as u64) << 32 | ft.dwLowDateTime as u64) + (secs.max(0.0) * 1e7) as u64;
@@ -13,10 +14,13 @@ pub fn local_time_in(secs: f64) -> String {
         dwHighDateTime: (ticks >> 32) as u32,
     };
     let mut utc = SYSTEMTIME::default();
+    // SAFETY: ft and utc are valid locals.
     unsafe { FileTimeToSystemTime(&ft, &mut utc) };
     let mut st = SYSTEMTIME::default();
+    // SAFETY: a null time zone means the current one; utc and st are valid locals.
     unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut st) };
     let mut buf = [0u16; 64];
+    // SAFETY: st is valid and buf.len() is the capacity GetTimeFormatEx may write.
     let n = unsafe {
         GetTimeFormatEx(
             std::ptr::null(),
@@ -41,6 +45,7 @@ pub fn local_time_in(secs: f64) -> String {
     use std::sync::Once;
 
     #[link(name = "Foundation", kind = "framework")]
+    // SAFETY: Foundation exports both as NSString constants that live for the whole process.
     unsafe extern "C" {
         static NSCurrentLocaleDidChangeNotification: &'static NSString;
         static NSSystemTimeZoneDidChangeNotification: &'static NSString;
@@ -52,6 +57,7 @@ pub fn local_time_in(secs: f64) -> String {
     }
     static OBSERVE: Once = Once::new();
 
+    // SAFETY: the selectors and argument types match NSNotificationCenter, which copies each block.
     OBSERVE.call_once(|| unsafe {
         let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
         let main: *mut AnyObject = msg_send![class!(NSOperationQueue), mainQueue];

@@ -78,11 +78,13 @@ fn api() -> Result<&'static Api, String> {
         let path = std::env::current_exe()
             .map_err(|e| format!("libmpv: {e}"))?
             .with_file_name(LIB_NAME);
+        // SAFETY: this is the libmpv shipped next to the exe; its load-time initializers have no preconditions.
         let lib = unsafe { libloading::Library::new(&path) }
             .map_err(|e| format!("{}: {e}", path.display()))?;
         let lib: &'static libloading::Library = Box::leak(Box::new(lib));
         macro_rules! sym {
             ($n:literal) => {
+                // SAFETY: each Api field's type matches mpv's client.h, and lib is leaked so symbols never dangle.
                 *unsafe { lib.get(concat!($n, "\0").as_bytes()) }
                     .map_err(|e| format!("{}: {e}", $n))?
             };
@@ -171,6 +173,7 @@ struct Ctx {
 
 impl Ctx {
     fn read(&self, name: &str) -> Option<String> {
+        // SAFETY: h is live while Ctx exists; a non-null result is a C string, freed here with mpv_free.
         unsafe {
             let p = (self.api.get_property_string)(self.h, cstr(name).as_ptr());
             if p.is_null() {
@@ -197,12 +200,14 @@ impl Ctx {
 
 impl Drop for Ctx {
     fn drop(&mut self) {
+        // SAFETY: this is the last Arc<Ctx>, so nothing can use h after it is destroyed.
         unsafe { (self.api.terminate_destroy)(self.h) };
     }
 }
 
-// libmpv's client API is thread-safe; only the event thread blocks, since macOS's vo waits on the main thread.
+// SAFETY: libmpv's client API is thread-safe; only the event thread blocks, since macOS's vo waits on the main thread.
 unsafe impl Send for Ctx {}
+// SAFETY: as for Send; the only Rust-side state, the cache, is behind a Mutex.
 unsafe impl Sync for Ctx {}
 
 pub struct Mpv(Arc<Ctx>);
@@ -217,6 +222,7 @@ impl Mpv {
         on_event: impl FnMut(Event) + Send + 'static,
     ) -> Result<Self, String> {
         let api = api()?;
+        // SAFETY: mpv_create has no preconditions; a null result is handled below.
         let h = unsafe { (api.create)() };
         if h.is_null() {
             return Err("mpv_create failed".into());
@@ -227,18 +233,21 @@ impl Mpv {
             cache: Mutex::default(),
         });
         for (k, v) in options {
+            // SAFETY: h is a fresh handle and both C strings outlive the call.
             let rc = unsafe { (api.set_option_string)(h, cstr(k).as_ptr(), cstr(v).as_ptr()) };
             if rc < 0 {
                 log::warn!("mpv option {k}={v}: {}", error_string(api, rc));
             }
         }
         log::info!("mpv: initializing with {} option(s)", options.len());
+        // SAFETY: h is a fresh handle that has not been initialized yet.
         let rc = unsafe { (api.initialize)(h) };
         if rc < 0 {
             return Err(format!("mpv_initialize: {}", error_string(api, rc)));
         }
         let info = INFO.iter().map(|name| (name, &FORMAT_STRING));
         for (i, (name, fmt)) in OBSERVED.iter().map(|(n, f)| (n, f)).chain(info).enumerate() {
+            // SAFETY: h is initialized and the C string outlives the call.
             unsafe { (api.observe_property)(h, i as u64, cstr(name).as_ptr(), *fmt) };
         }
         let ev = ctx.clone();
@@ -259,6 +268,7 @@ impl Mpv {
         } else {
             "warn"
         };
+        // SAFETY: h is live while self exists and the C string outlives the call.
         unsafe { (self.0.api.request_log_messages)(self.0.h, cstr(level).as_ptr()) };
     }
 
@@ -270,12 +280,14 @@ impl Mpv {
         let owned: Vec<CString> = args.iter().map(|a| cstr(a)).collect();
         let mut ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
         ptrs.push(std::ptr::null());
+        // SAFETY: ptrs is null-terminated and its strings outlive the call, which copies them.
         unsafe { (self.0.api.command_async)(self.0.h, reply, ptrs.as_ptr()) };
     }
 
     pub fn set(&self, name: &str, value: &str) {
         let value = cstr(value);
         let mut data = value.as_ptr();
+        // SAFETY: data points at a C string that outlives the call, which copies the value.
         unsafe {
             (self.0.api.set_property_async)(
                 self.0.h,
@@ -299,6 +311,7 @@ impl Drop for Mpv {
 }
 
 fn error_string(api: &Api, rc: c_int) -> String {
+    // SAFETY: mpv_error_string returns a static C string for every code.
     unsafe {
         CStr::from_ptr((api.error_string)(rc))
             .to_string_lossy()
@@ -308,10 +321,12 @@ fn error_string(api: &Api, rc: c_int) -> String {
 
 fn event_loop(ctx: Arc<Ctx>, mut on_event: impl FnMut(Event)) {
     loop {
+        // SAFETY: mpv_wait_event never returns null; the event stays valid until the next call.
         let e = unsafe { &*(ctx.api.wait_event)(ctx.h, -1.0) };
         match e.id {
             EVENT_SHUTDOWN => break,
             EVENT_LOG_MESSAGE => {
+                // SAFETY: log-message events carry an mpv_event_log_message.
                 let m = unsafe { &*(e.data as *const RawLogMessage) };
                 let level = match m.log_level {
                     ..=20 => log::Level::Error,
@@ -320,6 +335,7 @@ fn event_loop(ctx: Arc<Ctx>, mut on_event: impl FnMut(Event)) {
                     41..=60 => log::Level::Debug,
                     _ => log::Level::Trace,
                 };
+                // SAFETY: prefix and text are non-null C strings owned by the current event.
                 let (prefix, text) = unsafe {
                     (
                         CStr::from_ptr(m.prefix).to_string_lossy(),
@@ -345,6 +361,7 @@ fn event_loop(ctx: Arc<Ctx>, mut on_event: impl FnMut(Event)) {
                 on_event(Event::Started);
             }
             EVENT_END_FILE => {
+                // SAFETY: end-file events carry an mpv_event_end_file.
                 let end = unsafe { &*(e.data as *const RawEndFile) };
                 let error = (end.reason == END_ERROR).then(|| error_string(ctx.api, end.error));
                 on_event(Event::Ended {
@@ -353,14 +370,19 @@ fn event_loop(ctx: Arc<Ctx>, mut on_event: impl FnMut(Event)) {
                 });
             }
             EVENT_PROPERTY_CHANGE => {
+                // SAFETY: property-change events carry an mpv_event_property.
                 let p = unsafe { &*(e.data as *const RawProperty) };
+                // SAFETY: name is a non-null C string owned by the current event.
                 let name = unsafe { CStr::from_ptr(p.name) }.to_bytes();
+                // SAFETY: format is MPV_FORMAT_DOUBLE, so data points at an f64.
                 let double =
                     || (p.format == FORMAT_DOUBLE).then(|| unsafe { *(p.data as *const f64) });
+                // SAFETY: format is MPV_FORMAT_FLAG, so data points at an int.
                 let flag =
                     || (p.format == FORMAT_FLAG).then(|| unsafe { *(p.data as *const c_int) } != 0);
                 let string = || {
                     (p.format == FORMAT_STRING).then(|| {
+                        // SAFETY: format is MPV_FORMAT_STRING, so data points at a non-null C string.
                         unsafe { CStr::from_ptr(*(p.data as *const *const c_char)) }
                             .to_string_lossy()
                             .into_owned()

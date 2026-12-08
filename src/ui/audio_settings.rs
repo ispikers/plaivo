@@ -1,4 +1,5 @@
 use crate::app::{Category, Choice, Nav, Page, Plaivo};
+use crate::player::TrackKind;
 use crate::prefs::{self, LANGUAGES, LanguagePrefs, SubtitleMode};
 use crate::settings::{SUBTITLE_COLORS, Settings};
 use crate::ui::settings::nudge;
@@ -285,17 +286,17 @@ impl Plaivo {
             .child(style)
     }
 
-    pub fn language_list_open(&self) -> Option<bool> {
+    pub fn language_list_open(&self) -> Option<TrackKind> {
         match (self.page, self.settings_page) {
-            (Page::Settings, Some(Category::AudioLanguage)) => Some(false),
-            (Page::Settings, Some(Category::SubtitleLanguage)) => Some(true),
+            (Page::Settings, Some(Category::AudioLanguage)) => Some(TrackKind::Audio),
+            (Page::Settings, Some(Category::SubtitleLanguage)) => Some(TrackKind::Subtitle),
             _ => None,
         }
     }
 
     pub fn language_list_key(
         &mut self,
-        subtitles: bool,
+        kind: TrackKind,
         k: &Keystroke,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -305,7 +306,7 @@ impl Plaivo {
             Typed::Moved => {}
             Typed::Picked(i) => {
                 if let Some((code, _)) = language_choices().nth(i) {
-                    self.pick_language(subtitles, code, cx);
+                    self.pick_language(kind, code, cx);
                 }
             }
         }
@@ -313,25 +314,29 @@ impl Plaivo {
         true
     }
 
-    fn pick_language(&mut self, subtitles: bool, code: &str, cx: &mut Context<Self>) {
+    fn pick_language(&mut self, kind: TrackKind, code: &str, cx: &mut Context<Self>) {
         let code = code.to_owned();
         self.edit_languages(
-            |p| {
-                if subtitles {
-                    p.subtitles = code
-                } else {
-                    p.audio = code
-                }
+            |p| match kind {
+                TrackKind::Audio => p.audio = code,
+                TrackKind::Subtitle => p.subtitles = code,
             },
             cx,
         );
     }
 
-    pub fn render_language_list(&mut self, subtitles: bool, cx: &mut Context<Self>) -> Div {
-        let current = if subtitles {
-            &self.settings.subtitle_language
-        } else {
-            &self.settings.audio_language
+    pub fn render_language_list(&mut self, kind: TrackKind, cx: &mut Context<Self>) -> Div {
+        let (current, prefix, title) = match kind {
+            TrackKind::Audio => (
+                &self.settings.audio_language,
+                "audio-language",
+                "Preferred audio language",
+            ),
+            TrackKind::Subtitle => (
+                &self.settings.subtitle_language,
+                "subtitle-language",
+                "Preferred subtitle language",
+            ),
         };
         let choices = language_choices()
             .map(|(code, name)| Choice {
@@ -341,25 +346,15 @@ impl Plaivo {
                 selected: *current == code,
             })
             .collect();
-        let prefix = if subtitles {
-            "subtitle-language"
-        } else {
-            "audio-language"
-        };
         let rows = self.choice_list(
             prefix,
             None,
             choices,
             self.language_keys.highlight,
-            move |this, id, cx| this.pick_language(subtitles, id, cx),
+            move |this, id, cx| this.pick_language(kind, id, cx),
             cx,
         );
-        section(if subtitles {
-            "Preferred subtitle language"
-        } else {
-            "Preferred audio language"
-        })
-        .child(
+        section(title).child(
             div()
                 .flex()
                 .flex_col()

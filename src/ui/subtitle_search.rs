@@ -67,7 +67,7 @@ impl Plaivo {
         let s = &mut self.player.sub_search;
         s.generation += 1;
         let generation = s.generation;
-        s.language = language.clone();
+        s.language.clone_from(&language);
         s.picking = false;
         s.results = None;
         Self::bg(

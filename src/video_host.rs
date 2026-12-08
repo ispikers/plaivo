@@ -44,6 +44,7 @@ mod imp {
                 return Err("not a Win32 window".into());
             };
             let app = h.hwnd.get() as HWND;
+            // SAFETY: app is GPUI's live window; class and wc outlive the calls that read them.
             unsafe {
                 let class: Vec<u16> = "PlaivoVideoHost\0".encode_utf16().collect();
                 let instance = GetModuleHandleW(std::ptr::null());
@@ -87,6 +88,7 @@ mod imp {
             if on {
                 place(self.app, self.host);
             }
+            // SAFETY: host is the child window this VideoHost owns.
             unsafe { ShowWindow(self.host, if on { SW_SHOWNA } else { SW_HIDE }) };
         }
 
@@ -101,6 +103,7 @@ mod imp {
 
         pub fn set_cursor_hidden(&self, hidden: bool) {
             CURSOR_HIDDEN.store(hidden, Ordering::Relaxed);
+            // SAFETY: SetCursor accepts null, and IDC_ARROW is a system cursor.
             unsafe {
                 SetCursor(if hidden {
                     std::ptr::null_mut()
@@ -113,6 +116,7 @@ mod imp {
 
     impl Drop for VideoHost {
         fn drop(&mut self) {
+            // SAFETY: app outlives this VideoHost and host is ours to destroy; the subclass is removed first.
             unsafe {
                 RemoveWindowSubclass(self.app, Some(follow), 1);
                 DestroyWindow(self.host);
@@ -122,6 +126,7 @@ mod imp {
 
     pub fn hide_window(raw: RawWindowHandle) {
         if let RawWindowHandle::Win32(h) = raw {
+            // SAFETY: the handle comes from a live GPUI window.
             unsafe { ShowWindow(h.hwnd.get() as HWND, SW_HIDE) };
         }
     }
@@ -133,10 +138,12 @@ mod imp {
             right: 0,
             bottom: 0,
         };
+        // SAFETY: app is GPUI's live window and rc is a valid RECT.
         unsafe { GetClientRect(app, &mut rc) };
         let (x, y, w, h) = match *REGION.lock().unwrap() {
             None => (0, 0, rc.right, rc.bottom),
             Some(r) => {
+                // SAFETY: app is GPUI's live window.
                 let k = unsafe { GetDpiForWindow(app) } as f32 / 96.0;
                 let px = |v: f32| (v * k).round() as i32;
                 (
@@ -147,6 +154,7 @@ mod imp {
                 )
             }
         };
+        // SAFETY: host is the child window this VideoHost owns.
         unsafe { SetWindowPos(host, HWND_BOTTOM, x, y, w.max(1), h.max(1), SWP_NOACTIVATE) };
     }
 
@@ -158,6 +166,7 @@ mod imp {
         _id: usize,
         data: usize,
     ) -> LRESULT {
+        // SAFETY: Windows calls this with a live hwnd, and data is the host HWND registered in new.
         unsafe {
             if msg == WM_SIZE && SHOWN.load(Ordering::Relaxed) {
                 place(hwnd, data as HWND);
@@ -201,7 +210,9 @@ mod imp {
             };
             let mtm =
                 MainThreadMarker::new().ok_or("video host must be created on the main thread")?;
+            // SAFETY: GPUI's AppKit handle points at its live NSView.
             let gpui: &NSView = unsafe { h.ns_view.cast::<NSView>().as_ref() };
+            // SAFETY: MainThreadMarker above proves this runs on the main thread.
             let content = unsafe { gpui.superview() }.ok_or("GPUI view has no superview")?;
             // Black under everything: GPUI presents independently of AppKit's resize commit, so a gap would show the desktop.
             let backdrop = NSBox::initWithFrame(mtm.alloc(), content.bounds());
@@ -243,6 +254,7 @@ mod imp {
         }
 
         pub fn set_region(&self, region: Option<Region>) {
+            // SAFETY: VideoHost only lives on the main thread, where GPUI runs.
             let Some(content) = (unsafe { self.view.superview() }) else {
                 return;
             };

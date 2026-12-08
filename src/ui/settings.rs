@@ -1,4 +1,5 @@
 use crate::app::{Category, Choice, Nav, Plaivo};
+use crate::player::TrackKind;
 use crate::settings::{
     COUNTDOWN_MAX, DENSITY_MAX, EpisodePoster, GridSpacing, HomeClock, SKIP_DELAY_MAX, Settings,
     SkipMode, ViewMode,
@@ -126,7 +127,7 @@ impl Plaivo {
             Pick::Quality => self.set_default_quality(id.parse().unwrap_or(0), cx),
             Pick::HomeServer => self.pick_home_server(id, cx),
             Pick::Shader => {
-                self.settings.shader = id.to_owned();
+                id.clone_into(&mut self.settings.shader);
                 self.save_settings_soon(cx);
             }
             Pick::RuleQuality | Pick::RuleShader => self.pick_rule(p, id, cx),
@@ -604,8 +605,8 @@ impl Plaivo {
             Some(Category::Appearance) => self.render_appearance(cx),
             Some(Category::Playback) => self.render_playback_settings(cx),
             Some(Category::Audio) => self.render_audio_settings(cx),
-            Some(Category::AudioLanguage) => self.render_language_list(false, cx),
-            Some(Category::SubtitleLanguage) => self.render_language_list(true, cx),
+            Some(Category::AudioLanguage) => self.render_language_list(TrackKind::Audio, cx),
+            Some(Category::SubtitleLanguage) => self.render_language_list(TrackKind::Subtitle, cx),
             Some(Category::LanguageOverride) => self.render_language_override(cx),
             Some(Category::PlaybackOverride) => self.render_playback_override(cx),
             Some(Category::Downloads) => self.render_download_settings(cx),

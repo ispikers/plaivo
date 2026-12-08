@@ -2,6 +2,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
+use std::fmt::Write;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -34,7 +35,7 @@ fn auth_header(client_id: &str, token: Option<&str>) -> String {
         env!("CARGO_PKG_VERSION")
     );
     if let Some(t) = token.filter(|t| !t.is_empty()) {
-        h.push_str(&format!(", Token=\"{}\"", encode(t)));
+        let _ = write!(h, ", Token=\"{}\"", encode(t));
     }
     h
 }

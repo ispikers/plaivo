@@ -344,8 +344,8 @@ impl Plaivo {
         if self.override_list_open() && self.override_language_key(&ev.keystroke, cx) {
             return cx.stop_propagation();
         }
-        if let Some(subtitles) = self.language_list_open()
-            && self.language_list_key(subtitles, &ev.keystroke, cx)
+        if let Some(kind) = self.language_list_open()
+            && self.language_list_key(kind, &ev.keystroke, cx)
         {
             return cx.stop_propagation();
         }

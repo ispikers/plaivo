@@ -723,7 +723,7 @@ mod tests {
             .flat_map(|(_, c)| c.iter().copied())
             .collect();
         let n = all.len();
-        all.sort();
+        all.sort_unstable();
         all.dedup();
         assert_eq!(all.len(), n);
     }

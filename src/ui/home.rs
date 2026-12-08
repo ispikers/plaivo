@@ -210,13 +210,13 @@ impl Plaivo {
     ) -> AnyElement {
         self.view.hero_h = height;
         let item = self.hero[self.hero_index.min(self.hero.len() - 1)].clone();
-        let current = self.image(&item.thumb, Shape::Backdrop);
+        let current = self.image(item.thumb.as_ref(), Shape::Backdrop);
         let arrived = self.image_alpha();
         if self.hero.len() > 1 {
             let upcoming = self.hero[(self.hero_index + 1) % self.hero.len()]
                 .thumb
                 .clone();
-            self.prefetch(&upcoming, Shape::Backdrop);
+            self.prefetch(upcoming.as_ref(), Shape::Backdrop);
         }
         let fade = self.view.hero_prev.map(|(i, t0)| {
             (
@@ -227,7 +227,7 @@ impl Plaivo {
         let previous = fade
             .filter(|(_, p)| *p < 1.)
             .and_then(|(i, _)| self.hero.get(i).cloned())
-            .and_then(|c| self.image(&c.thumb, Shape::Backdrop));
+            .and_then(|c| self.image(c.thumb.as_ref(), Shape::Backdrop));
         let alpha = fade.map_or(1., |(_, p)| p);
         let bg = theme::bg();
         let dots = (self.hero.len() > 1).then(|| {
@@ -599,7 +599,7 @@ impl Plaivo {
             };
             let items = std::mem::take(&mut self.hub_vec(lib)[i].items);
             for c in rest.into_iter().flat_map(|r| &items[r]) {
-                self.image(&c.thumb, shape);
+                self.image(c.thumb.as_ref(), shape);
             }
             self.hub_vec(lib)[i].items = items;
         }

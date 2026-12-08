@@ -105,7 +105,7 @@ impl Plaivo {
                 range
                     .map(|i| {
                         let card = this.grid_item(Grid::Library, i);
-                        let image = this.picture(&card.thumb, Shape::Poster);
+                        let image = this.picture(card.thumb.as_ref(), Shape::Poster);
                         let check = card.watched && this.settings.watched_indicators;
                         div()
                             .id(("lib-row", i))

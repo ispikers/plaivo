@@ -297,7 +297,7 @@ fn load_entries(root: &Path) -> std::io::Result<Vec<Entry>> {
             };
             let mut e = Entry::new(&server, &it);
             e.file = media_name(media, part);
-            e.source = part.key.clone();
+            e.source.clone_from(&part.key);
             match std::fs::metadata(kdir.join(&e.file)) {
                 Ok(m) => (e.state, e.bytes, e.total) = (State::Done, m.len(), m.len()),
                 Err(_) => e.state = State::Paused,

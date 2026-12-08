@@ -255,7 +255,7 @@ impl Plaivo {
         self.watch.relay_error =
             (!valid).then(|| "Enter the relay's address, starting with https:// or http://".into());
         if valid && self.settings.watch_relay != url {
-            self.settings.watch_relay = url.to_owned();
+            url.clone_into(&mut self.settings.watch_relay);
             self.save_settings_soon(cx);
         }
         cx.notify();

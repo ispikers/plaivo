@@ -325,9 +325,7 @@ fn first_on(
                 .iter()
                 .map(|srv| s.spawn(|| find(srv).map(|it| (srv.id.clone(), it))))
                 .collect();
-            jobs.into_iter()
-                .filter_map(|job| job.join().ok().flatten())
-                .next()
+            jobs.into_iter().find_map(|job| job.join().ok().flatten())
         })
     })
 }

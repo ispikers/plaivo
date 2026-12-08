@@ -901,7 +901,7 @@ impl Plaivo {
         let up_next = matches!(countdown, Countdown::UpNext { .. });
         let (image, heading, title, action, glyph): (_, _, SharedString, _, _) = match countdown {
             Countdown::UpNext { thumb, subtitle } => (
-                self.picture(&thumb, Shape::Wide),
+                self.picture(thumb.as_ref(), Shape::Wide),
                 format!("Up next in {secs}s"),
                 subtitle,
                 "Play now",
@@ -1380,7 +1380,7 @@ impl Plaivo {
     }
 
     fn queue_entry(&mut self, i: usize, now: bool, c: Card, cx: &mut Context<Self>) -> AnyElement {
-        let image = self.picture(&c.thumb, Shape::Wide);
+        let image = self.picture(c.thumb.as_ref(), Shape::Wide);
         div()
             .id(("queue", i))
             .h(px(QUEUE_ROW))

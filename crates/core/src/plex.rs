@@ -2,6 +2,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, mpsc};
@@ -903,10 +904,7 @@ pub fn resolve_playable(srv: &Server, cx: &Ctx, key: &str) -> R<Item> {
                 } else {
                     srv.episodes(cx, &key)?
                 };
-                key = next_child(&children)
-                    .ok_or("Nothing to play")?
-                    .rating_key
-                    .clone();
+                key.clone_from(&next_child(&children).ok_or("Nothing to play")?.rating_key);
             }
             _ if srv.id == DISCOVER_ID => return Ok(srv.single_variant(cx, it)),
             _ => return Ok(it),
@@ -2320,12 +2318,16 @@ impl Server {
             .media
             .first_mut()
             .and_then(|m| m.part.first_mut())
-            .filter(|p| p.key.ends_with(".m3u8"))
+            .filter(|p| {
+                Path::new(&p.key)
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("m3u8"))
+            })
             && let Ok(master) = self.fetch_cached(c, &part.key)
             && let Ok(master) = std::str::from_utf8(&master)
             && let Some(variant) = best_variant(master)
         {
-            part.key = variant.to_owned();
+            variant.clone_into(&mut part.key);
         }
         it
     }

@@ -1,4 +1,5 @@
 use crate::app::{Category, Nav, Page, Plaivo, join};
+use crate::player::TrackKind;
 use crate::prefs::{LANGUAGES, LanguageRule, SubtitleMode, language_name};
 use crate::settings::library_key;
 use crate::ui::settings::note;
@@ -16,7 +17,7 @@ pub const ADD_LIST_H: f32 = 260.;
 pub struct RuleDraft {
     index: Option<usize>,
     rule: LanguageRule,
-    adding: Option<bool>,
+    adding: Option<TrackKind>,
     add_keys: TypeAhead,
     add_scroll: ScrollHandle,
 }
@@ -179,15 +180,15 @@ impl Plaivo {
         let Some(d) = &mut self.rule_draft else {
             return false;
         };
-        let Some(subtitles) = d.adding else {
+        let Some(kind) = d.adding else {
             return false;
         };
-        let options = addable(&d.rule, subtitles);
+        let options = addable(&d.rule, kind);
         let names: Vec<&str> = options.iter().map(|(name, _)| *name).collect();
         match d.add_keys.key(k, &names) {
             Typed::Ignored => return false,
             Typed::Moved => {}
-            Typed::Picked(i) => add_language(d, subtitles, options[i].1),
+            Typed::Picked(i) => add_language(d, kind, options[i].1),
         }
         cx.notify();
         true
@@ -227,13 +228,12 @@ impl Plaivo {
         ))
     }
 
-    fn language_order(&self, d: &RuleDraft, subtitles: bool, cx: &mut Context<Self>) -> Div {
-        let list = if subtitles {
-            &d.rule.subtitles
-        } else {
-            &d.rule.audio
+    fn language_order(&self, d: &RuleDraft, kind: TrackKind, cx: &mut Context<Self>) -> Div {
+        let list = languages(&d.rule, kind);
+        let prefix = match kind {
+            TrackKind::Audio => "rule-audio",
+            TrackKind::Subtitle => "rule-sub",
         };
-        let prefix = if subtitles { "rule-sub" } else { "rule-audio" };
         let n = list.len();
         let rows = list.iter().enumerate().map(|(i, code)| {
             let mv = move |delta: isize| {
@@ -243,11 +243,7 @@ impl Plaivo {
                       cx: &mut Context<Self>| {
                     this.edit_rule(
                         |d| {
-                            let list = if subtitles {
-                                &mut d.rule.subtitles
-                            } else {
-                                &mut d.rule.audio
-                            };
+                            let list = languages_mut(&mut d.rule, kind);
                             if let Some(j) = i.checked_add_signed(delta).filter(|j| *j < list.len())
                             {
                                 list.swap(i, j);
@@ -263,11 +259,7 @@ impl Plaivo {
                                cx: &mut Context<Self>| {
                 this.edit_rule(
                     |d| {
-                        let list = if subtitles {
-                            &mut d.rule.subtitles
-                        } else {
-                            &mut d.rule.audio
-                        };
+                        let list = languages_mut(&mut d.rule, kind);
                         if i < list.len() {
                             list.remove(i);
                         }
@@ -338,7 +330,7 @@ impl Plaivo {
                     .on_click(cx.listener(remove)),
                 )
         });
-        let open = d.adding == Some(subtitles);
+        let open = d.adding == Some(kind);
         let add_list = open.then(|| {
             let scroll = &d.add_scroll;
             scroll_box((prefix, 9999usize))
@@ -353,7 +345,7 @@ impl Plaivo {
                         .flex()
                         .flex_col()
                         .on_children_prepainted(d.add_keys.reveal_in(scroll))
-                        .children(addable(&d.rule, subtitles).into_iter().enumerate().map(
+                        .children(addable(&d.rule, kind).into_iter().enumerate().map(
                             |(i, (name, code))| {
                                 check_row((prefix, 10_000 + i), name, false)
                                     .h(px(24.))
@@ -361,14 +353,17 @@ impl Plaivo {
                                         r.bg(theme::tint(0.08))
                                     })
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.edit_rule(|d| add_language(d, subtitles, code), cx)
+                                        this.edit_rule(|d| add_language(d, kind, code), cx)
                                     }))
                             },
                         )),
                 )
                 .child(scrollbar(scroll))
         });
-        let title = if subtitles { "Subtitles" } else { "Audio" };
+        let title = match kind {
+            TrackKind::Audio => "Audio",
+            TrackKind::Subtitle => "Subtitles",
+        };
         card(title, "The first language the video has is used")
             .when(list.is_empty(), |c| {
                 c.child(
@@ -395,10 +390,10 @@ impl Plaivo {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.edit_rule(
                             |d| {
-                                d.adding = if d.adding == Some(subtitles) {
+                                d.adding = if d.adding == Some(kind) {
                                     None
                                 } else {
-                                    Some(subtitles)
+                                    Some(kind)
                                 };
                                 d.add_keys = TypeAhead::default();
                                 d.add_scroll = ScrollHandle::new();
@@ -431,8 +426,8 @@ impl Plaivo {
         rule_columns(
             libraries,
             column("Languages")
-                .child(self.language_order(d, false, cx))
-                .child(self.language_order(d, true, cx))
+                .child(self.language_order(d, TrackKind::Audio, cx))
+                .child(self.language_order(d, TrackKind::Subtitle, cx))
                 .child(mode),
         )
     }
@@ -489,12 +484,22 @@ impl Plaivo {
     }
 }
 
-fn addable(rule: &LanguageRule, subtitles: bool) -> Vec<(&'static str, &'static str)> {
-    let list = if subtitles {
-        &rule.subtitles
-    } else {
-        &rule.audio
-    };
+fn languages(rule: &LanguageRule, kind: TrackKind) -> &[String] {
+    match kind {
+        TrackKind::Audio => &rule.audio,
+        TrackKind::Subtitle => &rule.subtitles,
+    }
+}
+
+fn languages_mut(rule: &mut LanguageRule, kind: TrackKind) -> &mut Vec<String> {
+    match kind {
+        TrackKind::Audio => &mut rule.audio,
+        TrackKind::Subtitle => &mut rule.subtitles,
+    }
+}
+
+fn addable(rule: &LanguageRule, kind: TrackKind) -> Vec<(&'static str, &'static str)> {
+    let list = languages(rule, kind);
     LANGUAGES
         .iter()
         .filter(|(_, codes)| !list.iter().any(|c| c == codes[0]))
@@ -502,13 +507,8 @@ fn addable(rule: &LanguageRule, subtitles: bool) -> Vec<(&'static str, &'static 
         .collect()
 }
 
-fn add_language(d: &mut RuleDraft, subtitles: bool, code: &str) {
-    (if subtitles {
-        &mut d.rule.subtitles
-    } else {
-        &mut d.rule.audio
-    })
-    .push(code.to_owned());
+fn add_language(d: &mut RuleDraft, kind: TrackKind, code: &str) {
+    languages_mut(&mut d.rule, kind).push(code.to_owned());
     d.adding = None;
 }
 

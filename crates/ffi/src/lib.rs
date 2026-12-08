@@ -2539,6 +2539,7 @@ mod logcat {
     use std::ffi::{CString, c_char, c_int};
 
     #[link(name = "log")]
+    // SAFETY: matches __android_log_write in android/log.h.
     unsafe extern "C" {
         fn __android_log_write(prio: c_int, tag: *const c_char, text: *const c_char) -> c_int;
     }
@@ -2559,6 +2560,7 @@ mod logcat {
                 Level::Trace => 2,
             };
             if let Ok(text) = CString::new(plaivo_core::redact(&r.args().to_string())) {
+                // SAFETY: both strings are NUL-terminated and outlive the call.
                 unsafe { __android_log_write(prio, c"Plaivo".as_ptr(), text.as_ptr()) };
             }
         }

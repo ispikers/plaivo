@@ -134,6 +134,7 @@ pub(crate) fn fetch(
 pub(crate) fn free_space(dir: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
+    // SAFETY: matches GetDiskFreeSpaceExW in fileapi.h.
     unsafe extern "system" {
         fn GetDiskFreeSpaceExW(
             dir: *const u16,
@@ -144,6 +145,7 @@ pub(crate) fn free_space(dir: &Path) -> Option<u64> {
     }
     let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
     let mut available = 0u64;
+    // SAFETY: wide is NUL-terminated, available is writable, and the other outputs may be null.
     let ok = unsafe {
         GetDiskFreeSpaceExW(
             wide.as_ptr(),
@@ -160,7 +162,9 @@ pub(crate) fn free_space(dir: &Path) -> Option<u64> {
 pub(crate) fn free_space(dir: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    // SAFETY: statvfs is plain data, so all zeroes is a valid value.
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: path is NUL-terminated and st is writable.
     (unsafe { libc::statvfs(path.as_ptr(), &mut st) } == 0)
         .then(|| st.f_bavail as u64 * st.f_frsize as u64)
 }

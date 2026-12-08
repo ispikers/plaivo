@@ -458,8 +458,8 @@ impl Settings {
     }
 
     pub fn set_languages(&mut self, p: &LanguagePrefs) {
-        self.audio_language = p.audio.clone();
-        self.subtitle_language = p.subtitles.clone();
+        self.audio_language.clone_from(&p.audio);
+        self.subtitle_language.clone_from(&p.subtitles);
         self.subtitle_mode = p.mode;
     }
 
