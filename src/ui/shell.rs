@@ -352,12 +352,11 @@ impl Plaivo {
         if self.page != Page::Player {
             return;
         }
-        self.wake_controls(cx);
         if self.language_picker_open() && self.subtitle_language_key(&ev.keystroke, cx) {
             return cx.stop_propagation();
         }
         if ev.keystroke.key != "space" {
-            return;
+            return self.wake_controls(cx);
         }
         if !ev.is_held {
             self.view.space_down = true;
@@ -374,6 +373,7 @@ impl Plaivo {
         }
         if !self.end_boost() && self.page == Page::Player {
             self.toggle_pause();
+            self.wake_controls(cx);
         }
         cx.stop_propagation();
         cx.notify();
