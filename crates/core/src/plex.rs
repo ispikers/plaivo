@@ -968,6 +968,37 @@ impl Sort {
 
 pub const SORTS: [Sort; 4] = [Sort::Title, Sort::Added, Sort::Released, Sort::Rating];
 
+pub(crate) const JUMP_LETTERS: &str = "#ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct FirstCharacters {
+    #[serde(rename = "Directory")]
+    groups: Vec<FirstCharacter>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct FirstCharacter {
+    title: String,
+    size: usize,
+}
+
+fn titles_before(groups: &[FirstCharacter], letter: char) -> usize {
+    if !letter.is_ascii_alphabetic() {
+        return 0;
+    }
+    groups
+        .iter()
+        .filter(|g| {
+            let first = g.title.chars().next();
+            first == Some('#')
+                || first.is_some_and(|c| c.is_ascii_alphabetic() && c.to_ascii_uppercase() < letter)
+        })
+        .map(|g| g.size)
+        .sum()
+}
+
 pub const WATCHLIST_SORT: Sort = Sort::Added;
 
 fn watchlist_path(shows: bool, sort: Sort) -> String {
@@ -1755,6 +1786,18 @@ impl Server {
             start,
             size,
         )
+    }
+
+    pub fn title_letters(&self, c: &Ctx, key: &str) -> R<Vec<(char, usize)>> {
+        if self.is_jellyfin() {
+            return jellyfin::title_letters(self, c, key);
+        }
+        let first: FirstCharacters =
+            self.get(c, &format!("/library/sections/{key}/firstCharacter"))?;
+        Ok(JUMP_LETTERS
+            .chars()
+            .map(|letter| (letter, titles_before(&first.groups, letter)))
+            .collect())
     }
 
     pub fn recently_added(&self, c: &Ctx, section: &Directory) -> R<Hub> {
@@ -2988,6 +3031,18 @@ mod tests {
         assert_eq!(keys(Sort::Added), "cab");
         assert_eq!(keys(Sort::Released), "bac");
         assert_eq!(keys(Sort::Rating), "bac");
+    }
+
+    #[test]
+    fn letter_starts_count_groups_before_the_letter() {
+        let json = r##"{"MediaContainer":{"Directory":[{"key":"%23","title":"#","size":3},{"key":"A","title":"A","size":5},{"key":"C","title":"C","size":2},{"key":"É","title":"É","size":4}]}}"##;
+        let first: Envelope<FirstCharacters> = serde_json::from_str(json).unwrap();
+        let groups = &first.media_container.groups;
+        assert_eq!(titles_before(groups, '#'), 0);
+        assert_eq!(titles_before(groups, 'A'), 3);
+        assert_eq!(titles_before(groups, 'B'), 8);
+        assert_eq!(titles_before(groups, 'C'), 8);
+        assert_eq!(titles_before(groups, 'Z'), 10);
     }
 
     #[test]

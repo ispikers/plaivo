@@ -539,6 +539,12 @@ pub enum Sort {
 }
 
 #[derive(uniffi::Record)]
+pub struct LetterStart {
+    pub letter: String,
+    pub start: u64,
+}
+
+#[derive(uniffi::Record)]
 pub struct SortOption {
     pub sort: Sort,
     pub label: String,
@@ -1298,6 +1304,19 @@ impl Plaivo {
                 .collect(),
             total: total as u64,
         })
+    }
+
+    pub fn title_letters(&self, server_id: String, key: String) -> R<Vec<LetterStart>> {
+        let srv = self.server(&server_id)?;
+        let ctx = Ctx::new(self.client.clone(), Source::Live);
+        Ok(srv
+            .title_letters(&ctx, &key)?
+            .into_iter()
+            .map(|(letter, start)| LetterStart {
+                letter: letter.into(),
+                start: start as u64,
+            })
+            .collect())
     }
 
     pub fn detail(&self, server_id: String, key: String, cached: bool) -> R<Detail> {

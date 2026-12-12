@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,18 +20,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,12 +52,14 @@ import androidx.compose.material3.Text as M3Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,7 +68,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -78,6 +89,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.plaivo_ffi.Card as MediaCard
 import uniffi.plaivo_ffi.HubList
+import uniffi.plaivo_ffi.LetterStart
 import uniffi.plaivo_ffi.Listing
 import uniffi.plaivo_ffi.Row as MediaRow
 import uniffi.plaivo_ffi.Section
@@ -98,12 +110,14 @@ private fun PosterGrid(
     focusFirst: Boolean = false,
     refreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
+    state: LazyGridState = rememberLazyGridState(),
 ) {
-    if (LocalTouch.current) return TouchPosterGrid(cards, play, header, onNearEnd, refreshing, onRefresh)
+    if (LocalTouch.current) return TouchPosterGrid(cards, play, header, onNearEnd, refreshing, onRefresh, state)
     val first = remember { FocusRequester() }
     if (focusFirst) LaunchedEffect(cards.isNotEmpty()) { if (cards.isNotEmpty()) runCatching { first.requestFocus() } }
     LazyVerticalGrid(
         columns = GridCells.FixedSize(Dims.poster * LocalCardScale.current + LocalAppearance.current.gap),
+        state = state,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = Dims.edge - 7.dp, end = Dims.edge - 7.dp, top = 28.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -133,12 +147,14 @@ private fun TouchPosterGrid(
     onNearEnd: () -> Unit,
     refreshing: Boolean,
     onRefresh: (() -> Unit)?,
+    state: LazyGridState,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val columns = touchColumns(maxWidth)
         Refreshable(refreshing, onRefresh) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
+                state = state,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(Dims.gutter),
                 horizontalArrangement = Arrangement.spacedBy(LocalAppearance.current.gap),
@@ -190,7 +206,8 @@ fun LibraryScreen(
             when (tab) {
                 LibTab.Recommended -> Recommended(library, open, openRow)
                 LibTab.Browse ->
-                    PagedGrid(library.server, library.key, Listing.Items(sort), open) { status ->
+                    PagedGrid(library.server, library.key, Listing.Items(sort), open, jump = sort == Sort.TITLE) {
+                        status ->
                         SortRow(status, sorts.map { it.label }, sorts.indexOfFirst { it.sort == sort }) {
                             sort = sorts[it].sort
                         }
@@ -407,6 +424,7 @@ fun PagedGrid(
     listing: Listing,
     open: (MediaCard) -> Unit,
     focusFirst: Boolean = false,
+    jump: Boolean = false,
     header: @Composable (String) -> Unit,
 ) {
     var cards by remember(listing) { mutableStateOf<List<MediaCard>>(emptyList()) }
@@ -416,16 +434,21 @@ fun PagedGrid(
     var fetched by remember(listing) { mutableIntStateOf(0) }
     var error by remember(listing) { mutableStateOf<String?>(null) }
     var job by remember(listing) { mutableStateOf<Job?>(null) }
+    var target by remember(listing) { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
-    fun load(reset: Boolean) {
-        if (!reset && (loading || (total >= 0 && fetched >= total))) return
+    val asList = LocalAppearance.current.list
+    val gridState = rememberLazyGridState()
+    val listState = rememberLazyListState()
+    fun load(reset: Boolean, until: Int? = null) {
+        if (!reset && until == null && (loading || (total >= 0 && fetched >= total))) return
         job?.cancel()
         loading = true
         refreshing = reset
         job =
             scope.launch {
                 val start = if (reset) 0 else fetched
-                io { runCatching { core.libraryPage(server, key, listing, start.toULong(), PAGE) } }
+                val size = PAGE + ((until ?: start) - start).coerceAtLeast(0).toULong()
+                io { runCatching { core.libraryPage(server, key, listing, start.toULong(), size) } }
                     .onSuccess { page ->
                         cards = ((if (reset) emptyList() else cards) + page.cards).distinctBy { it.key }
                         fetched = start + page.cards.size
@@ -439,7 +462,30 @@ fun PagedGrid(
     }
     fun more() = load(false)
     fun reload() = load(true)
+    fun jumpTo(letter: LetterStart) {
+        val index = letter.start.toInt()
+        target = index
+        if (index >= cards.size && (total < 0 || fetched < total)) load(false, index)
+    }
+    var letters by remember(listing) { mutableStateOf<List<LetterStart>>(emptyList()) }
+    val current by
+        remember(letters, asList) {
+            derivedStateOf {
+                val first = (if (asList) listState.firstVisibleItemIndex else gridState.firstVisibleItemIndex) - 1
+                letters.lastOrNull { it.start.toLong() <= first.coerceAtLeast(0) }
+            }
+        }
     LaunchedEffect(listing) { more() }
+    LaunchedEffect(listing, jump) {
+        if (jump) io { runCatching { core.titleLetters(server, key) } }.onSuccess { letters = it }
+    }
+    LaunchedEffect(target, cards.size, loading) {
+        val index = target ?: return@LaunchedEffect
+        if (index >= cards.size && loading) return@LaunchedEffect
+        val item = index.coerceAtMost(cards.size - 1) + 1
+        if (asList) listState.scrollToItem(item) else gridState.scrollToItem(item)
+        target = null
+    }
     val status =
         error
             ?: when {
@@ -449,9 +495,76 @@ fun PagedGrid(
                 total == 0L -> "Nothing here"
                 else -> "$total items"
             }
-    if (LocalAppearance.current.list)
-        PosterList(cards, open, { header(status) }, ::more, focusFirst, refreshing, ::reload)
-    else PosterGrid(cards, open, { header(status) }, ::more, focusFirst, refreshing, ::reload)
+    Row(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) {
+            if (asList) PosterList(cards, open, { header(status) }, ::more, focusFirst, refreshing, ::reload, listState)
+            else PosterGrid(cards, open, { header(status) }, ::more, focusFirst, refreshing, ::reload, gridState)
+        }
+        if (jump) JumpBar(letters, current, ::jumpTo)
+    }
+}
+
+@Composable
+private fun JumpBar(letters: List<LetterStart>, current: LetterStart?, onJump: (LetterStart) -> Unit) {
+    val touch = LocalTouch.current
+    val jump by rememberUpdatedState(onJump)
+    val drag =
+        if (touch)
+            Modifier.pointerInput(letters) {
+                if (letters.isEmpty()) return@pointerInput
+                awaitEachGesture {
+                    var last = -1
+                    fun pick(y: Float) {
+                        val i = (y / size.height * letters.size).toInt().coerceIn(0, letters.size - 1)
+                        if (i != last) {
+                            last = i
+                            jump(letters[i])
+                        }
+                    }
+                    val down = awaitFirstDown()
+                    down.consume()
+                    pick(down.position.y)
+                    do {
+                        val event = awaitPointerEvent()
+                        event.changes.forEach { it.consume() }
+                        event.changes.firstOrNull()?.let { pick(it.position.y) }
+                    } while (event.changes.any { it.pressed })
+                }
+            }
+        else Modifier
+    Column(Modifier.fillMaxHeight().width(28.dp).padding(vertical = 12.dp).then(drag)) {
+        letters.forEach { letter ->
+            val on = letter == current
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (touch)
+                    Box(
+                        Modifier.requiredSize(22.dp)
+                            .background(if (on) Palette.text else Color.Transparent, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        JumpLetter(letter.letter, if (on) Palette.bg else Palette.text)
+                    }
+                else
+                    FocusSurface(
+                        { onJump(letter) },
+                        Modifier.requiredSize(22.dp),
+                        CircleShape,
+                        if (on) Palette.text else Color.Transparent,
+                        if (on) Palette.bg else Palette.text,
+                        if (on) Palette.text else Palette.tint(0.16f),
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            JumpLetter(letter.letter, if (on) Palette.bg else Palette.text)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+@Composable
+private fun JumpLetter(letter: String, color: Color) {
+    Text(letter, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color)
 }
 
 @Composable
@@ -514,6 +627,7 @@ private fun PosterList(
     focusFirst: Boolean,
     refreshing: Boolean,
     onRefresh: () -> Unit,
+    state: LazyListState,
 ) {
     val touch = LocalTouch.current
     val look = LocalAppearance.current
@@ -526,6 +640,7 @@ private fun PosterList(
     Refreshable(refreshing, if (touch) onRefresh else null) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
+            state = state,
             contentPadding =
                 if (touch) PaddingValues(Dims.gutter) else PaddingValues(horizontal = Dims.edge, vertical = 28.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),

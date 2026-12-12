@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use crate::first;
 use crate::plex::{
-    Backend, Client, Ctx, Directory, Guid, Hub, Image, Item, ItemKind, Marker, MarkerKind, Media,
-    MetadataList, OnDeck, PRODUCT, Part, Person, PersonInfo, R, Rating, Server, Sort, Stream,
-    StreamKind, Tag, Transcode, drain, encode, err,
+    Backend, Client, Ctx, Directory, Guid, Hub, Image, Item, ItemKind, JUMP_LETTERS, Marker,
+    MarkerKind, Media, MetadataList, OnDeck, PRODUCT, Part, Person, PersonInfo, R, Rating, Server,
+    Sort, Stream, StreamKind, Tag, Transcode, drain, encode, err,
 };
 use crate::trackers::PlayState;
 
@@ -638,17 +638,42 @@ pub fn section_items(
     sort: Sort,
     summaries: bool,
 ) -> R<(Vec<Item>, usize)> {
+    paged(srv, c, &section_query(key, sort), start, size, summaries)
+}
+
+fn section_query(key: &str, sort: Sort) -> String {
     let (by, order) = sort_params(sort);
-    paged(
-        srv,
-        c,
-        &format!(
-            "ParentId={key}&Recursive=true&IncludeItemTypes=Movie,Series&SortBy={by},SortName&SortOrder={order}"
-        ),
-        start,
-        size,
-        summaries,
+    format!(
+        "ParentId={key}&Recursive=true&IncludeItemTypes=Movie,Series&SortBy={by},SortName&SortOrder={order}"
     )
+}
+
+pub fn title_letters(srv: &Server, c: &Ctx, key: &str) -> R<Vec<(char, usize)>> {
+    let titles = section_query(key, Sort::Title);
+    let titles = titles.as_str();
+    std::thread::scope(|s| {
+        let jobs: Vec<_> = JUMP_LETTERS
+            .chars()
+            .map(|letter| {
+                let job = s.spawn(move || -> R<usize> {
+                    if !letter.is_ascii_alphabetic() {
+                        return Ok(0);
+                    }
+                    let query = format!("{titles}&NameLessThan={}", letter.to_ascii_lowercase());
+                    Ok(paged(srv, c, &query, 0, 0, false)?.1)
+                });
+                (letter, job)
+            })
+            .collect();
+        jobs.into_iter()
+            .map(|(letter, job)| {
+                let start = job
+                    .join()
+                    .map_err(|_| "Letter lookup failed".to_string())??;
+                Ok((letter, start))
+            })
+            .collect()
+    })
 }
 
 pub fn collections(srv: &Server, c: &Ctx, start: usize, size: usize) -> R<(Vec<Item>, usize)> {
