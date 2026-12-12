@@ -333,7 +333,7 @@ private fun Info(card: MediaCard?, modifier: Modifier) {
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
-private fun Rails(
+internal fun Rails(
     rows: List<MediaRow>,
     takeFocus: Boolean,
     onFocusTaken: () -> Unit,

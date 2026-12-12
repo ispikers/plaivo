@@ -305,7 +305,7 @@ private fun Recommended(library: Section, open: (MediaCard) -> Unit, openRow: (M
                 LazyColumn(Modifier.fillMaxSize()) { item { Box(Modifier.fillParentMaxSize()) { Message(message) } } }
             else TouchRows(r, open, openRow)
         }
-    else if (r.isNullOrEmpty()) Message(message) else Spotlight(r, false, {}, open, openRow)
+    else if (r.isNullOrEmpty()) Message(message) else Rails(r, false, {}, {}, open, openRow, Modifier.fillMaxSize())
 }
 
 @Composable
