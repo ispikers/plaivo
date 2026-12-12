@@ -35,7 +35,7 @@ android {
 
     defaultConfig {
         applicationId = "xyz.spikers.plaivo"
-        minSdk = 24
+        minSdk = 28
         targetSdk = 37
         versionCode = 1
         versionName = cargoVersion

@@ -81,11 +81,9 @@ object DownloadQueue : DownloadListener {
 }
 
 fun freeSpace(dir: File): ULong {
-    if (Build.VERSION.SDK_INT >= 26) {
-        val storage = App.instance.getSystemService(StorageManager::class.java)
-        runCatching {
-            return storage.getAllocatableBytes(storage.getUuidForPath(dir)).toULong()
-        }
+    val storage = App.instance.getSystemService(StorageManager::class.java)
+    runCatching {
+        return storage.getAllocatableBytes(storage.getUuidForPath(dir)).toULong()
     }
     return dir.usableSpace.toULong()
 }
