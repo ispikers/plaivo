@@ -64,8 +64,8 @@ workspace = true
 plaivo-core.workspace = true
 anyhow.workspace = true
 futures = "0.3"
-gpui = { git = "https://github.com/zed-industries/gpui", rev = "3d3f2131960f293aab2fcfb4d48efbf4f841f75c" }
-gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "3d3f2131960f293aab2fcfb4d48efbf4f841f75c", features = ["font-kit"] }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "5c385cc92daa8dfa2383d9f20b56b1490f308225" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "5c385cc92daa8dfa2383d9f20b56b1490f308225", features = ["font-kit"] }
 smallvec = "1"
 unicode-segmentation = "1"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
