@@ -66,6 +66,7 @@ import uniffi.plaivo_ffi.pickTracks
 import uniffi.plaivo_ffi.scaleLabel
 import uniffi.plaivo_ffi.seekCancelsAutoSkip
 import uniffi.plaivo_ffi.setPlaybackQuality
+import kotlin.time.Duration.Companion.milliseconds
 
 val Scale.label
     get() = scaleLabel(this)
@@ -262,7 +263,7 @@ class PlayerActivity : ComponentActivity() {
         play(server, key, if (intent.getBooleanExtra("fromStart", false)) 0L else null)
         lifecycleScope.launch {
             while (true) {
-                delay(10_000)
+                delay(10_000.milliseconds)
                 if (exo.isPlaying) report(PlayState.PLAYING)
             }
         }
@@ -304,7 +305,7 @@ class PlayerActivity : ComponentActivity() {
                         return@launch
                     }
                 val previous = playback
-                val same = previous?.server == p.server && previous?.key == p.key
+                val same = previous?.server == p.server && previous.key == p.key
                 if (!same) fellBack = false
                 if (previous != null && (!same || previous.transcodeSession != null)) {
                     val ending = end(previous, release = same)
