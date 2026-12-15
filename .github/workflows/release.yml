@@ -112,7 +112,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           prev="$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^" 2>/dev/null || true)"
-          gh release create "$GITHUB_REF_NAME" --draft --title "Plaivo $GITHUB_REF_NAME" --generate-notes ${prev:+--notes-start-tag "$prev"}
+          section() {
+            items="$(git log --format=%s "${prev:+$prev..}$GITHUB_REF_NAME" | grep -vE '^[a-z]+\((xtask|site|libmpv|clippy)\)' | sed -nE "s/^$1\(([^)]+)\)!?: (.*)/- **\u\1:** \u\2/p; s/^$1!?: (.*)/- \u\1/p" || true)"
+            [ -z "$items" ] || printf '### %s\n%s\n\n' "$2" "$items"
+          }
+          gh release create "$GITHUB_REF_NAME" --draft --title "Plaivo $GITHUB_REF_NAME" --notes "$(section feat New; section fix Fixed)"$'\n\n' --generate-notes ${prev:+--notes-start-tag "$prev"}
           for channel in win osx; do
             dir=windows; [ "$channel" = osx ] && dir=macos
             vpk upload github --repoUrl "https://github.com/$GITHUB_REPOSITORY" --token "$GH_TOKEN" --channel "$channel" --outputDir "$dir" --tag "$GITHUB_REF_NAME" --releaseName "Plaivo $GITHUB_REF_NAME" --merge
