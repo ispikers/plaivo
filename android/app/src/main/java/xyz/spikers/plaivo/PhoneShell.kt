@@ -90,6 +90,13 @@ fun PhoneShell(
 }
 
 @Composable
+fun PrimaryButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+    Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+        Text(text, fontSize = 16.sp)
+    }
+}
+
+@Composable
 fun TouchSignIn(pin: Pin?, problem: String?, onJellyfin: () -> Unit) {
     val context = LocalContext.current
     Column(
@@ -98,14 +105,8 @@ fun TouchSignIn(pin: Pin?, problem: String?, onJellyfin: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text("Sign in to Plex", style = MaterialTheme.typography.headlineMedium, color = Palette.text)
-        Button(
-            onClick = {
-                pin?.let { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, it.url.toUri())) } }
-            },
-            enabled = pin != null,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-        ) {
-            Text("Sign in with browser", fontSize = 16.sp)
+        PrimaryButton("Sign in with browser", pin != null) {
+            pin?.let { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, it.url.toUri())) } }
         }
         Spacer(Modifier.height(8.dp))
         Text(

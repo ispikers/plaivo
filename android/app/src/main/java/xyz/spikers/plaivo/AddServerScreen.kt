@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -24,6 +26,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,6 +51,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
@@ -58,6 +64,7 @@ import uniffi.plaivo_ffi.PlaivoException
 
 private const val QUICK_CONNECT_POLL_MS = 2000L
 private val ERROR = Color(0xFFFF8A80)
+private val FORM_WIDTH = 520.dp
 
 @Composable
 fun AddServerScreen(onBack: (() -> Unit)?, onAdded: (String) -> Unit) {
@@ -130,12 +137,27 @@ fun AddServerScreen(onBack: (() -> Unit)?, onAdded: (String) -> Unit) {
         Modifier.fillMaxSize()
             .then(if (touch) Modifier.imePadding() else Modifier)
             .verticalScroll(rememberScrollState())
-            .padding(PaddingValues(horizontal = if (touch) Dims.gutter else Dims.edge, vertical = 28.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .then(
+                if (touch)
+                    Modifier.wrapContentWidth()
+                        .widthIn(max = FORM_WIDTH + Dims.gutter * 2)
+                        .padding(horizontal = Dims.gutter, vertical = 8.dp)
+                else Modifier.padding(horizontal = Dims.edge, vertical = 28.dp)
+            ),
+        verticalArrangement = Arrangement.spacedBy(if (touch) 12.dp else 10.dp),
     ) {
-        Heading("Add Library")
-        Text("Enter the address you open Jellyfin with in a browser.", fontSize = 13.sp, color = Palette.muted)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (touch && onBack != null)
+            IconButton(onClick = onBack, modifier = Modifier.offset(x = (-12).dp)) {
+                Icon(Glyph.ChevronLeft.vector, "Back", tint = Palette.text)
+            }
+        Heading(if (touch) "Add a Jellyfin server" else "Add Library")
+        Text(
+            "Enter the address you open Jellyfin with in a browser, like 192.168.1.10:8096.",
+            fontSize = if (touch) 15.sp else 13.sp,
+            color = Palette.muted,
+        )
+        val fieldHeight = if (touch) 52.dp else 44.dp
+        val addressField: @Composable () -> Unit = {
             Field(
                 address,
                 {
@@ -145,14 +167,23 @@ fun AddServerScreen(onBack: (() -> Unit)?, onAdded: (String) -> Unit) {
                     code = null
                     busy = false
                 },
-                "Server address, like 192.168.1.10:8096",
+                "Server address",
                 KeyboardType.Uri,
                 ImeAction.Go,
                 ::probe,
-                Modifier.focusRequester(addressFocus).then(if (touch) Modifier.weight(1f) else Modifier),
+                Modifier.focusRequester(addressFocus),
+                height = fieldHeight,
             )
-            ActionButton("Connect", ::probe)
         }
+        if (touch) {
+            addressField()
+            if (found == null)
+                PrimaryButton(if (busy) "Connecting…" else "Connect", address.isNotBlank() && !busy, ::probe)
+        } else
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                addressField()
+                ActionButton("Connect", ::probe)
+            }
         found?.let { server ->
             SettingsRow(Glyph.Server, server.name, "Jellyfin ${server.version} · ${server.uri}") {
                 GlyphIcon(Glyph.Check, 20.dp, Palette.text)
@@ -172,6 +203,7 @@ fun AddServerScreen(onBack: (() -> Unit)?, onAdded: (String) -> Unit) {
                 ImeAction.Next,
                 { if (touch) passwordFocus.requestFocus() },
                 Modifier.focusRequester(userFocus),
+                height = fieldHeight,
             )
             Field(
                 password,
@@ -182,11 +214,16 @@ fun AddServerScreen(onBack: (() -> Unit)?, onAdded: (String) -> Unit) {
                 ::signIn,
                 Modifier.focusRequester(passwordFocus),
                 password = true,
+                height = fieldHeight,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ActionButton("Sign in", ::signIn)
-                ActionButton("Use Quick Connect", ::quickConnect)
-            }
+            if (touch) {
+                PrimaryButton(if (busy) "Connecting…" else "Sign in", username.isNotBlank() && !busy, ::signIn)
+                ActionButton("Use Quick Connect", ::quickConnect, Modifier.fillMaxWidth(), !busy)
+            } else
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ActionButton("Sign in", ::signIn)
+                    ActionButton("Use Quick Connect", ::quickConnect)
+                }
             code?.let {
                 Text(
                     "In Jellyfin on a signed-in device, open your profile → Quick Connect and enter this code for ${server.name}.",
@@ -197,7 +234,7 @@ fun AddServerScreen(onBack: (() -> Unit)?, onAdded: (String) -> Unit) {
                 Text("Waiting for approval…", fontSize = 13.sp, color = Palette.muted)
             }
         }
-        if (busy) Text("Connecting…", fontSize = 13.sp, color = Palette.muted)
+        if (busy && !touch) Text("Connecting…", fontSize = 13.sp, color = Palette.muted)
         error?.let { Text(it, fontSize = 13.sp, color = ERROR) }
     }
 }
@@ -212,6 +249,7 @@ fun Field(
     onIme: () -> Unit,
     modifier: Modifier = Modifier,
     password: Boolean = false,
+    height: Dp = 44.dp,
 ) {
     var focused by remember { mutableStateOf(false) }
     BasicTextField(
@@ -223,10 +261,10 @@ fun Field(
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = type, imeAction = ime, autoCorrectEnabled = false),
         keyboardActions = KeyboardActions(onAny = { onIme() }),
-        modifier = modifier.widthIn(max = 520.dp).fillMaxWidth().onFocusChanged { focused = it.isFocused },
+        modifier = modifier.widthIn(max = FORM_WIDTH).fillMaxWidth().onFocusChanged { focused = it.isFocused },
         decorationBox = { field ->
             Box(
-                Modifier.height(44.dp)
+                Modifier.height(height)
                     .background(Palette.surface, CircleShape)
                     .border(
                         BorderStroke(if (focused) 2.dp else 1.dp, if (focused) Palette.text else Palette.outline),
@@ -235,7 +273,8 @@ fun Field(
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                if (value.isEmpty()) Text(hint, fontSize = 16.sp, color = Palette.muted)
+                if (value.isEmpty())
+                    Text(hint, fontSize = 16.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 field()
             }
         },
