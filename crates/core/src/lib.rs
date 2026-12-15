@@ -12,16 +12,21 @@ pub mod watch_together;
 
 use plex::Server;
 use serde::{Deserialize, Serialize};
-use settings::Settings;
+use settings::{LibraryPrefs, Settings};
+use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize, Default, Clone)]
 pub struct Account {
     pub client_id: String,
     pub token: Option<String>,
     #[serde(default)]
+    pub plex_id: String,
+    #[serde(default)]
     pub servers: Vec<Server>,
     #[serde(default)]
     pub jellyfin: Vec<Server>,
+    #[serde(default)]
+    pub signed_out_prefs: BTreeMap<String, LibraryPrefs>,
 }
 
 static ACCOUNT_WRITES: store::Writes = store::Writes::new();
@@ -76,6 +81,25 @@ impl Account {
         }
     }
 
+    pub fn set_plex_id(&mut self, id: &str, settings: &mut Settings) -> bool {
+        id.clone_into(&mut self.plex_id);
+        let Some(prefs) = self.signed_out_prefs.remove(id) else {
+            return false;
+        };
+        settings.restore_library_prefs(prefs);
+        true
+    }
+
+    fn forget_plex(&mut self, settings: &mut Settings) {
+        self.token = None;
+        self.servers.clear();
+        let prefs = settings.take_library_prefs(|server| self.server(server).is_some());
+        let plex_id = std::mem::take(&mut self.plex_id);
+        if !plex_id.is_empty() {
+            self.signed_out_prefs.insert(plex_id, prefs);
+        }
+    }
+
     pub fn has_servers(&self) -> bool {
         self.token.is_some() || !self.jellyfin.is_empty()
     }
@@ -95,8 +119,7 @@ pub fn grid_columns(width: f32, card: f32, gap: f32) -> i32 {
 }
 
 pub fn sign_out(account: &mut Account, settings: &mut Settings) {
-    account.token = None;
-    account.servers.clear();
+    account.forget_plex(settings);
     prefs::forget();
     if account.server(&settings.home_server).is_none() {
         settings.home_server.clear();
@@ -218,6 +241,55 @@ mod tests {
         assert_eq!(back.servers, a.servers);
         assert_eq!(back.jellyfin, a.jellyfin);
         assert_eq!(back.client_id, "abc");
+    }
+
+    #[test]
+    fn library_prefs_follow_the_plex_account() {
+        let v = |k: &[&str]| k.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let state = |s: &Settings| {
+            (
+                s.library_order.clone(),
+                s.hidden_libraries.clone(),
+                s.hidden_servers.clone(),
+            )
+        };
+        let jellyfin = (v(&["j/2", "j/1"]), v(&["j/3"]), v(&[]));
+        let mut a: Account = serde_json::from_str(r#"{"client_id":"c","token":"t"}"#).unwrap();
+        a.add_jellyfin(Server {
+            id: "j".into(),
+            backend: Backend::Jellyfin,
+            ..Default::default()
+        });
+        let mut s = Settings {
+            library_order: v(&["j/2", "j/1", "p/2", "p/1"]),
+            hidden_libraries: v(&["j/3", "p/3"]),
+            hidden_servers: v(&["off"]),
+            ..Default::default()
+        };
+
+        let before = state(&s);
+        assert!(!a.set_plex_id("sam", &mut s));
+        assert_eq!(state(&s), before);
+
+        a.forget_plex(&mut s);
+        assert!(a.plex_id.is_empty());
+        assert_eq!(state(&s), jellyfin);
+
+        let mut a: Account = serde_json::from_slice(&serde_json::to_vec(&a).unwrap()).unwrap();
+        a.set_plex_id("alex", &mut s);
+        assert_eq!(state(&s), jellyfin);
+        s.set_library_hidden("p/1", true);
+        a.forget_plex(&mut s);
+
+        s.set_library_hidden("p/9", true);
+        a.forget_plex(&mut s);
+        assert_eq!(state(&s), jellyfin);
+
+        assert!(a.set_plex_id("sam", &mut s));
+        assert_eq!(state(&s), before);
+        a.forget_plex(&mut s);
+        a.set_plex_id("alex", &mut s);
+        assert_eq!(s.hidden_libraries, v(&["j/3", "p/1"]));
     }
 
     #[test]

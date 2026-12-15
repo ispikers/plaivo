@@ -122,6 +122,14 @@ impl Default for Settings {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
+pub struct LibraryPrefs {
+    pub order: Vec<String>,
+    pub hidden: Vec<String>,
+    pub hidden_servers: Vec<String>,
+}
+
 pub fn seek_cancels_auto_skip(to: f64, start: f64, end: f64, auto_at: f64) -> bool {
     to >= start.min(auto_at) && to < end
 }
@@ -583,6 +591,21 @@ impl Settings {
             self.hidden_servers.push(server.to_owned());
         }
         true
+    }
+
+    pub fn take_library_prefs(&mut self, keep: impl Fn(&str) -> bool) -> LibraryPrefs {
+        let dropped = |k: &mut String| !keep(library_server(k));
+        LibraryPrefs {
+            order: self.library_order.extract_if(.., dropped).collect(),
+            hidden: self.hidden_libraries.extract_if(.., dropped).collect(),
+            hidden_servers: self.hidden_servers.extract_if(.., |k| !keep(k)).collect(),
+        }
+    }
+
+    pub fn restore_library_prefs(&mut self, prefs: LibraryPrefs) {
+        self.library_order.extend(prefs.order);
+        self.hidden_libraries.extend(prefs.hidden);
+        self.hidden_servers.extend(prefs.hidden_servers);
     }
 
     pub fn move_library(&mut self, arranged: &[String], key: &str, step: isize) {

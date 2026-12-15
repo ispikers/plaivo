@@ -350,6 +350,7 @@ pub enum EpisodePoster {
 
 #[uniffi::remote(Record)]
 pub struct PlexUser {
+    pub id: String,
     pub name: String,
     pub thumb: Option<String>,
 }
@@ -862,6 +863,7 @@ impl Plaivo {
             account.save();
             settings.save();
         }
+        self.library_ids.lock().unwrap().clear();
         self.tracked.lock().unwrap().clear();
         self.watch_leave();
         self.sync_download_servers();
@@ -1012,6 +1014,16 @@ impl Plaivo {
         let Some(token) = self.account.lock().unwrap().token.clone() else {
             return Ok(self.servers());
         };
+        let unidentified = self.account.lock().unwrap().plex_id.is_empty();
+        if unidentified && let Some(user) = self.plex_user() {
+            let mut account = self.account.lock().unwrap();
+            if account.token.as_ref() == Some(&token) {
+                let mut settings = self.settings.lock().unwrap();
+                account.set_plex_id(&user.id, &mut settings);
+                account.save();
+                settings.save();
+            }
+        }
         let resources = self.client.servers(&token)?;
         let previous = self.account.lock().unwrap().servers.clone();
         let settings = self.settings.lock().unwrap().clone();
@@ -2703,6 +2715,7 @@ mod tests {
         core.account.lock().unwrap().token = Some("t".into());
         core.settings.lock().unwrap().home_server = "p1".into();
         let sam = super::PlexUser {
+            id: "a1b2".into(),
             name: "Sam".into(),
             thumb: None,
         };

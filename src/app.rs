@@ -1478,16 +1478,27 @@ impl Plaivo {
             }
             return;
         };
-        self.fetch_account_name(cx);
+        let identified = !self.account.plex_id.is_empty();
+        if identified {
+            self.fetch_account_name(cx);
+        }
         self.servers_loading = true;
         let c = self.client.clone();
         let started = token.clone();
         Self::bg(
             cx,
-            move || c.servers(&token).map(|r| (r, token)),
-            move |this, r, cx| {
+            move || {
+                let user = (!identified).then(|| c.user(&token));
+                (user, c.servers(&token).map(|r| (r, token)))
+            },
+            move |this, (user, r), cx| {
                 if this.account.token.as_ref() != Some(&started) {
                     return;
+                }
+                match user {
+                    Some(Ok(user)) => this.identify(user, cx),
+                    Some(Err(e)) => log::warn!("plex user: {e}"),
+                    None => {}
                 }
                 match r {
                     Ok((resources, token)) => this.probe_servers(resources, token, cx),
@@ -1495,6 +1506,21 @@ impl Plaivo {
                 }
             },
         );
+    }
+
+    fn identify(&mut self, user: plex::PlexUser, cx: &mut Context<Self>) {
+        let home = self.home_id().map(str::to_owned);
+        let restored = self.account.set_plex_id(&user.id, &mut self.settings);
+        self.save_account(cx);
+        self.watch.account_name = Some(user.name);
+        if !restored {
+            return;
+        }
+        self.save_settings_soon(cx);
+        if self.home_id() != home.as_deref() {
+            self.home_ready = false;
+        }
+        self.load_home(cx);
     }
 
     fn probe_servers(

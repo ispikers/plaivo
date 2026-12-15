@@ -318,6 +318,7 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
     var offline by remember { mutableStateOf<List<ServerInfo>>(emptyList()) }
     suspend fun discover() {
         val found = io { runCatching { core.refreshServers() } }
+        settings = core.settings()
         found.onSuccess {
             servers = it
             discoveredAt = SystemClock.elapsedRealtime()

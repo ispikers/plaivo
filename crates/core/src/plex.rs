@@ -1013,6 +1013,7 @@ fn watchlist_path(shows: bool, sort: Sort) -> String {
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 struct User {
+    uuid: String,
     friendly_name: String,
     title: String,
     username: String,
@@ -1021,6 +1022,7 @@ struct User {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlexUser {
+    pub id: String,
     pub name: String,
     pub thumb: Option<String>,
 }
@@ -1029,6 +1031,7 @@ impl From<User> for PlexUser {
     fn from(u: User) -> Self {
         Self {
             name: first(&[&u.friendly_name, &u.title, &u.username]).to_owned(),
+            id: u.uuid,
             thumb: (!u.thumb.is_empty()).then_some(u.thumb),
         }
     }
@@ -3626,9 +3629,10 @@ mod tests {
         let user = |json: &str| PlexUser::from(serde_json::from_str::<User>(json).unwrap());
         assert_eq!(
             user(
-                r#"{"title":"t","username":"u","friendlyName":"Sam","thumb":"https://plex.tv/users/1/avatar?c=2"}"#
+                r#"{"id":1,"uuid":"a1b2","title":"t","username":"u","friendlyName":"Sam","thumb":"https://plex.tv/users/1/avatar?c=2"}"#
             ),
             PlexUser {
+                id: "a1b2".into(),
                 name: "Sam".into(),
                 thumb: Some("https://plex.tv/users/1/avatar?c=2".into()),
             }
@@ -3636,6 +3640,7 @@ mod tests {
         assert_eq!(
             user(r#"{"friendlyName":"","username":"u","thumb":""}"#),
             PlexUser {
+                id: String::new(),
                 name: "u".into(),
                 thumb: None,
             }
