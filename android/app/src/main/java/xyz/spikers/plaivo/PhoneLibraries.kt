@@ -23,10 +23,12 @@ import androidx.tv.material3.Text
 import uniffi.plaivo_ffi.Section
 
 @Composable
-fun PhoneLibraries(libraries: List<Section>, onOpen: (Section) -> Unit) {
+fun PhoneLibraries(libraries: List<Section>, empty: @Composable () -> Unit, onOpen: (Section) -> Unit) {
     val groups = remember(libraries) { libraries.groupBy { it.serverName } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = Dims.gutter)) {
         item(key = "heading") { Box(Modifier.padding(Dims.gutter)) { Heading("Libraries") } }
+        if (libraries.isEmpty())
+            item(key = "empty") { Box(Modifier.fillParentMaxWidth().fillParentMaxHeight(0.75f)) { empty() } }
         groups.forEach { (server, libs) ->
             if (groups.size > 1)
                 item(key = "server/$server") {

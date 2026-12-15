@@ -62,6 +62,7 @@ import uniffi.plaivo_ffi.ItemKind
 import uniffi.plaivo_ffi.PlaivoException
 import uniffi.plaivo_ffi.Row as MediaRow
 import uniffi.plaivo_ffi.Section
+import uniffi.plaivo_ffi.ServerInfo
 import uniffi.plaivo_ffi.SignIn as Pin
 import uniffi.plaivo_ffi.cardScale
 import uniffi.plaivo_ffi.discoverId
@@ -308,18 +309,53 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
         library?.let { if (it.server !in ids) library = null }
         scope.launch { libraries = io { core.libraries(false) } }
     }
+    val serverAdded = { name: String ->
+        Toast.makeText(context, "Added $name", Toast.LENGTH_SHORT).show()
+        reloadServers()
+    }
     var discoveredAt by remember { mutableLongStateOf(0L) }
+    var discoveryFailed by remember { mutableStateOf(false) }
+    var offline by remember { mutableStateOf<List<ServerInfo>>(emptyList()) }
+    suspend fun discover() {
+        val found = io { runCatching { core.refreshServers() } }
+        found.onSuccess {
+            servers = it
+            discoveredAt = SystemClock.elapsedRealtime()
+        }
+        discoveryFailed = found.isFailure
+        offline = core.offlineServers()
+        serversLoaded = true
+    }
     LaunchedEffect(refresh) {
         if (libraries.isEmpty()) libraries = io { core.libraries(true) }
         if (serversLoaded && SystemClock.elapsedRealtime() - discoveredAt < REDISCOVER_MS) return@LaunchedEffect
-        io { runCatching { core.refreshServers() } }
-            .onSuccess {
-                servers = it
-                discoveredAt = SystemClock.elapsedRealtime()
-            }
-        serversLoaded = true
+        discover()
         libraries = io { core.libraries(false) }
     }
+    var retrying by remember { mutableStateOf(false) }
+    val retry =
+        Retry(retrying) {
+            if (!retrying) {
+                retrying = true
+                scope.launch {
+                    discover()
+                    changes++
+                    libraries = io { core.libraries(false) }
+                    retrying = false
+                }
+            }
+        }
+    val unreachable = offline.filter { it.id !in settings.hiddenServers }
+    val noServer =
+        when {
+            discoveryFailed -> "Couldn't load your Plex servers."
+            unreachable.size == 1 -> "Can't reach ${unreachable.single().name} right now."
+            unreachable.isNotEmpty() -> "Can't reach any of your ${unreachable.size} servers right now."
+            offline.isNotEmpty() -> "Your servers are hidden in Settings."
+            else -> "This Plex account has no servers."
+        }
+    val openAddServer = { if (touch) pages = pages + SubPage.AddServer else screen = Screen.AddServer }
+    val addServer = openAddServer.takeIf { servers.isEmpty() && !discoveryFailed && offline.isEmpty() }
     val visible =
         remember(servers, libraries, settings.hiddenLibraries) {
             servers.filter { s ->
@@ -391,6 +427,9 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
                             PhoneHome(
                                 home,
                                 serversLoaded,
+                                noServer,
+                                retry,
+                                addServer,
                                 refresh + changes,
                                 homeLayout,
                                 open,
@@ -406,7 +445,22 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
                                 signOut,
                             )
                         PhoneTab.Libraries ->
-                            library?.let { lib -> libraryScreen(lib) } ?: PhoneLibraries(shown) { library = it }
+                            library?.let { lib -> libraryScreen(lib) }
+                                ?: PhoneLibraries(
+                                    shown,
+                                    empty = {
+                                        if (serversLoaded)
+                                            Message(
+                                                if (home == null) noServer else "No libraries to show.",
+                                                { tab = PhoneTab.Downloads },
+                                                retry,
+                                                addServer,
+                                            )
+                                        else Message("Loading…")
+                                    },
+                                ) {
+                                    library = it
+                                }
                         PhoneTab.Watchlist -> WatchlistScreen(open)
                         PhoneTab.Downloads -> DownloadsScreen(play)
                         PhoneTab.Settings -> key(settingsVisit) { settingsScreen() }
@@ -432,6 +486,9 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
                             HomeScreen(
                                 home,
                                 serversLoaded,
+                                noServer,
+                                retry,
+                                addServer,
                                 refresh + changes,
                                 homeLayout,
                                 focusHome,
@@ -448,8 +505,7 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
                         Screen.Settings -> settingsScreen()
                         Screen.AddServer ->
                             AddServerScreen(onBack = null) { name ->
-                                Toast.makeText(context, "Added $name", Toast.LENGTH_SHORT).show()
-                                reloadServers()
+                                serverAdded(name)
                                 focusHome = true
                                 screen = Screen.Home
                             }
@@ -506,6 +562,11 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
                                 is SubPage.Collection -> CollectionScreen(p.server, p.key, p.title, open)
                                 SubPage.WatchTogether -> WatchTogetherScreen()
                                 SubPage.Search -> SearchScreen(open)
+                                SubPage.AddServer ->
+                                    AddServerScreen(onBack = { pages = pages.take(i) }) { name ->
+                                        pages = pages.take(i)
+                                        serverAdded(name)
+                                    }
                             }
                         }
                     }
@@ -536,4 +597,6 @@ sealed interface SubPage {
     data object WatchTogether : SubPage
 
     data object Search : SubPage
+
+    data object AddServer : SubPage
 }

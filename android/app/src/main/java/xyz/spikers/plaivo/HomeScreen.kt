@@ -46,6 +46,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -79,10 +80,15 @@ private val centerFocused =
             offset - (containerSize - size) / 2f
     }
 
+class Retry(val running: Boolean, val run: () -> Unit)
+
 @Composable
 fun HomeScreen(
     server: ServerInfo?,
     serversLoaded: Boolean,
+    noServer: String,
+    retry: Retry,
+    addServer: (() -> Unit)?,
     refresh: Int,
     layout: Any?,
     takeFocus: Boolean,
@@ -93,9 +99,8 @@ fun HomeScreen(
 ) {
     val home = rememberHomeRows(server, serversLoaded, refresh, layout)
     when {
-        server == null ->
-            Message(if (serversLoaded) "No reachable server" else "Loading…", openDownloads.takeIf { serversLoaded })
-        home.rows.isEmpty() -> Message(home.error ?: "Loading…", openDownloads.takeIf { home.error != null })
+        server == null && serversLoaded -> Message(noServer, openDownloads, retry, addServer)
+        home.rows.isEmpty() -> home.error?.let { Message(it, openDownloads, retry) } ?: Message("Loading…")
         else -> Spotlight(home.rows, takeFocus, onFocusTaken, play, openRow)
     }
 }
@@ -182,7 +187,7 @@ fun rememberHomeRows(
 }
 
 @Composable
-fun Message(text: String, openDownloads: (() -> Unit)? = null) {
+fun Message(text: String, openDownloads: (() -> Unit)? = null, retry: Retry? = null, addServer: (() -> Unit)? = null) {
     val entries by DownloadQueue.entries.collectAsState()
     val offline = openDownloads?.takeIf { entries.any { it.state == DownloadState.DONE } }
     Column(
@@ -190,7 +195,14 @@ fun Message(text: String, openDownloads: (() -> Unit)? = null) {
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(text, color = Palette.muted)
+        Text(text, Modifier.padding(horizontal = 24.dp), color = Palette.muted, textAlign = TextAlign.Center)
+        if (addServer != null) ActionButton("Add a Jellyfin server", addServer)
+        if (retry != null) {
+            val label =
+                if (addServer != null) if (retry.running) "Checking…" else "Check again"
+                else if (retry.running) "Retrying…" else "Retry"
+            ActionButton(label, retry.run)
+        }
         if (offline != null) ActionButton("Watch your downloads", offline)
     }
 }

@@ -71,6 +71,9 @@ private const val HERO_ADVANCE_MS = 8000L
 fun PhoneHome(
     server: ServerInfo?,
     serversLoaded: Boolean,
+    noServer: String,
+    retry: Retry,
+    addServer: (() -> Unit)?,
     refresh: Int,
     layout: Any?,
     open: (MediaCard) -> Unit,
@@ -85,19 +88,19 @@ fun PhoneHome(
     var refreshing by remember { mutableStateOf(false) }
     val home = rememberHomeRows(server, serversLoaded, refresh, layout) { refreshing = false }
     val rows = home.rows
-    val pull = {
-        refreshing = true
-        onRefresh()
-    }
     val hero = home.hero
     val user by produceState<PlexUser?>(null) { value = io { core.plexUser() } }
     val message =
         when {
-            server == null -> if (serversLoaded) "No reachable server" else "Loading…"
+            server == null -> if (serversLoaded) noServer else "Loading…"
             rows.isEmpty() -> home.error ?: "Loading…"
             else -> null
         }
-    val failed = if (server == null) serversLoaded else home.error != null
+    val failed = if (server == null) serversLoaded else rows.isEmpty() && home.error != null
+    val pull = {
+        refreshing = true
+        if (failed) retry.run() else onRefresh()
+    }
     val state = rememberPullToRefreshState()
     PullToRefreshBox(
         isRefreshing = refreshing,
@@ -120,7 +123,7 @@ fun PhoneHome(
                 if (message != null)
                     item(key = "message") {
                         Box(Modifier.fillParentMaxWidth().fillParentMaxHeight(0.75f)) {
-                            Message(message, openDownloads.takeIf { failed })
+                            if (failed) Message(message, openDownloads, retry, addServer) else Message(message)
                         }
                     }
                 touchRows(rows, open) { row -> openRow(row.server, row) }
