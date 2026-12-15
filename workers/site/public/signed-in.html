@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Back to Plaivo</title>
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0E0F12" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F7F7F8" media="(prefers-color-scheme: light)">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="legal">
+  <div class="wrap legal-in">
+    <h1>Back to Plaivo</h1>
+    <p>Plaivo should open by itself. If it doesn't, use the button below.</p>
+    <p><a class="btn btn-primary" id="open" href="xyz.spikers.plaivo://signed-in">Open Plaivo</a></p>
+  </div>
+</main>
+<script>location.replace(document.getElementById("open").href)</script>
+</body>
+</html>

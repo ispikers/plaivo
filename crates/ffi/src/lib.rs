@@ -355,10 +355,18 @@ pub struct PlexUser {
     pub thumb: Option<String>,
 }
 
+const SIGNED_IN_URL: &str = "https://plaivo.app/signed-in";
+
+#[derive(uniffi::Record)]
+pub struct LinkCode {
+    pub id: u64,
+    pub code: String,
+}
+
 #[derive(uniffi::Record)]
 pub struct SignIn {
     pub id: u64,
-    pub code: String,
+    pub link: Option<LinkCode>,
     pub url: String,
     pub qr_size: u32,
     pub qr: Vec<bool>,
@@ -815,22 +823,38 @@ impl Plaivo {
         self.account.lock().unwrap().token.is_some()
     }
 
-    pub fn start_sign_in(&self) -> R<SignIn> {
-        let pin = self.client.create_pin(false)?;
-        let url = self.client.link_url(&pin.code);
-        let (qr_size, qr) = qr(&url)?;
+    pub fn start_sign_in(&self, with_code: bool) -> R<SignIn> {
+        let pin = self.client.create_pin(true)?;
+        let link = with_code
+            .then(|| self.client.create_pin(false))
+            .transpose()?;
+        let url = self.client.auth_url(&pin.code, Some(SIGNED_IN_URL));
+        let (qr_size, qr) = qr(&self.client.auth_url(&pin.code, None))?;
+        let expires_in_s = [Some(&pin), link.as_ref()]
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.expires_in)
+            .min()
+            .unwrap_or(900);
         Ok(SignIn {
             id: pin.id,
-            code: pin.code,
+            link: link.map(|p| LinkCode {
+                id: p.id,
+                code: p.code,
+            }),
             url,
             qr_size,
             qr,
-            expires_in_s: pin.expires_in.unwrap_or(900),
+            expires_in_s,
         })
     }
 
-    pub fn finish_sign_in(&self, id: u64) -> R<bool> {
-        let Some(token) = self.client.check_pin(id)? else {
+    pub fn finish_sign_in(&self, id: u64, link_id: Option<u64>) -> R<bool> {
+        let mut token = self.client.check_pin(id)?;
+        if let (None, Some(link_id)) = (&token, link_id) {
+            token = self.client.check_pin(link_id)?;
+        }
+        let Some(token) = token else {
             return Ok(false);
         };
         let mut account = self.account.lock().unwrap();

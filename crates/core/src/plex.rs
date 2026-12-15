@@ -1544,15 +1544,16 @@ impl Client {
         self.put(&url, Some(account_token))
     }
 
-    pub fn auth_url(&self, code: &str) -> String {
-        format!(
+    pub fn auth_url(&self, code: &str, forward: Option<&str>) -> String {
+        let mut url = format!(
             "https://app.plex.tv/auth#?clientID={}&code={code}&context%5Bdevice%5D%5Bproduct%5D={PRODUCT}",
             self.client_id
-        )
-    }
-
-    pub fn link_url(&self, code: &str) -> String {
-        format!("https://www.plex.tv/link/?pin={code}")
+        );
+        if let Some(forward) = forward {
+            url.push_str("&forwardUrl=");
+            url.push_str(&encode(forward));
+        }
+        url
     }
 
     pub fn check_pin(&self, id: u64) -> R<Option<String>> {
@@ -3319,6 +3320,18 @@ mod tests {
         assert_eq!(
             (show.kind, show.rating_key.as_str(), show.title.as_str()),
             (ItemKind::Show, "1", "Dexter")
+        );
+    }
+
+    #[test]
+    fn auth_url_encodes_the_forward_url() {
+        let client = Client::new("c".into());
+        let plain =
+            "https://app.plex.tv/auth#?clientID=c&code=abc&context%5Bdevice%5D%5Bproduct%5D=Plaivo";
+        assert_eq!(client.auth_url("abc", None), plain);
+        assert_eq!(
+            client.auth_url("abc", Some("https://plaivo.app/signed-in")),
+            format!("{plain}&forwardUrl=https%3A%2F%2Fplaivo.app%2Fsigned-in")
         );
     }
 

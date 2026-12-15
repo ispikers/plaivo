@@ -1274,7 +1274,7 @@ impl Plaivo {
                         "sign-in: PIN {} created, waiting for browser approval",
                         pin.id
                     );
-                    cx.open_url(&this.client.auth_url(&pin.code));
+                    cx.open_url(&this.client.auth_url(&pin.code, None));
                     let (c, pin_gen) = (this.client.clone(), this.pin_gen.clone());
                     Self::bg(
                         cx,

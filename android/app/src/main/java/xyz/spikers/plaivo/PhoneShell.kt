@@ -1,6 +1,7 @@
 package xyz.spikers.plaivo
 
 import android.content.Intent
+import android.os.Bundle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,7 +40,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
@@ -96,6 +96,10 @@ fun PrimaryButton(text: String, enabled: Boolean, onClick: () -> Unit) {
     }
 }
 
+private fun customTab(url: String) =
+    Intent(Intent.ACTION_VIEW, url.toUri())
+        .putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
+
 @Composable
 fun TouchSignIn(pin: Pin?, problem: String?, onJellyfin: () -> Unit) {
     val context = LocalContext.current
@@ -106,21 +110,10 @@ fun TouchSignIn(pin: Pin?, problem: String?, onJellyfin: () -> Unit) {
     ) {
         Text("Sign in to Plex", style = MaterialTheme.typography.headlineMedium, color = Palette.text)
         PrimaryButton("Sign in with browser", pin != null) {
-            pin?.let { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, it.url.toUri())) } }
+            pin?.let { runCatching { context.startActivity(customTab(it.url)) } }
         }
         Spacer(Modifier.height(8.dp))
-        Text(
-            "Or go to plex.tv/link on another device and enter this code",
-            color = Palette.muted,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            pin?.code ?: "····",
-            style = MaterialTheme.typography.displayMedium,
-            color = Palette.text,
-            letterSpacing = 10.sp,
-        )
-        Text("or scan with another phone's camera", color = Palette.muted)
+        Text("Or scan with another phone's camera", color = Palette.muted)
         if (pin != null) QrCode(pin.qrSize.toInt(), pin.qr, Modifier.size(200.dp))
         else Box(Modifier.size(200.dp).background(Palette.surface, RoundedCornerShape(12.dp)))
         if (problem != null) Text("Can't reach Plex, retrying… ($problem)", color = Palette.muted)

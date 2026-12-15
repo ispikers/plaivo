@@ -151,11 +151,12 @@ private fun SignInScreen(onJellyfin: () -> Unit, onBack: (() -> Unit)?, onDone: 
     if (onBack != null) BackHandler(onBack = onBack)
     var pin by remember { mutableStateOf<Pin?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
+    val touch = LocalTouch.current
     LaunchedEffect(Unit) {
         while (true) {
             val next =
                 try {
-                    withContext(Dispatchers.IO) { core.startSignIn() }
+                    withContext(Dispatchers.IO) { core.startSignIn(withCode = !touch) }
                 } catch (e: PlaivoException) {
                     problem = e.message
                     delay(RETRY_MS)
@@ -168,7 +169,8 @@ private fun SignInScreen(onJellyfin: () -> Unit, onBack: (() -> Unit)?, onDone: 
                 delay(POLL_MS)
                 val linked =
                     try {
-                        withContext(Dispatchers.IO) { core.finishSignIn(next.id) }.also { problem = null }
+                        withContext(Dispatchers.IO) { core.finishSignIn(next.id, next.link?.id) }
+                            .also { problem = null }
                     } catch (e: PlaivoException) {
                         problem = e.message
                         false
@@ -180,7 +182,7 @@ private fun SignInScreen(onJellyfin: () -> Unit, onBack: (() -> Unit)?, onDone: 
             }
         }
     }
-    if (LocalTouch.current) return TouchSignIn(pin, problem, onJellyfin)
+    if (touch) return TouchSignIn(pin, problem, onJellyfin)
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxSize(),
@@ -204,7 +206,7 @@ private fun SignInScreen(onJellyfin: () -> Unit, onBack: (() -> Unit)?, onDone: 
                     color = colors.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(8.dp))
-                Text(pin?.code ?: "····", style = MaterialTheme.typography.displayLarge, letterSpacing = 12.sp)
+                Text(pin?.link?.code ?: "····", style = MaterialTheme.typography.displayLarge, letterSpacing = 12.sp)
             }
             Column(Modifier.padding(horizontal = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.width(1.dp).height(88.dp).background(colors.border))
