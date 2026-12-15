@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme as TouchMaterialTheme
 import androidx.compose.material3.darkColorScheme as touchDarkScheme
 import androidx.compose.material3.lightColorScheme as touchLightScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,7 +21,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.tv.material3.Icon
+import androidx.tv.material3.LocalTextStyle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
 import kotlin.math.pow
@@ -88,7 +91,9 @@ fun PlaivoTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     SideEffect { Palette.systemDark = dark }
     MaterialTheme(colorScheme = plaivoColors()) {
-        if (LocalTouch.current) TouchMaterialTheme(colorScheme = touchColors(), content = content) else content()
+        CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.copy(lineHeight = 1.4.em)) {
+            if (LocalTouch.current) TouchMaterialTheme(colorScheme = touchColors(), content = content) else content()
+        }
     }
 }
 
