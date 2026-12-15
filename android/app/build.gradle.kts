@@ -27,6 +27,11 @@ val cargoVersion =
         .first { it.startsWith("version = \"") }
         .substringAfter('"')
         .substringBefore('"')
+val cargoVersionCode =
+    cargoVersion.substringBefore('-').split('.').map(String::toInt).let { (major, minor, patch) ->
+        require(minor < 100 && patch < 100) { "versionCode needs minor and patch below 100, got $cargoVersion" }
+        major * 10_000 + minor * 100 + patch
+    }
 
 android {
     namespace = "xyz.spikers.plaivo"
@@ -37,7 +42,7 @@ android {
         applicationId = "xyz.spikers.plaivo"
         minSdk = 28
         targetSdk = 37
-        versionCode = 1
+        versionCode = cargoVersionCode
         versionName = cargoVersion
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
