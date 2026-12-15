@@ -32,6 +32,8 @@ val cargoVersionCode =
         require(minor < 100 && patch < 100) { "versionCode needs minor and patch below 100, got $cargoVersion" }
         major * 10_000 + minor * 100 + patch
     }
+val releaseAbis = listOf("arm64-v8a", "armeabi-v7a")
+val debugAbis = listOf("x86_64")
 
 android {
     namespace = "xyz.spikers.plaivo"
@@ -44,11 +46,12 @@ android {
         targetSdk = 37
         versionCode = cargoVersionCode
         versionName = cargoVersion
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     buildTypes {
+        debug { ndk { abiFilters += debugAbis } }
         release {
+            ndk { abiFilters += releaseAbis }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -69,7 +72,10 @@ val ndkDir = androidComponents.sdkComponents.ndkDirectory
 
 androidComponents.onVariants { variant ->
     val name = variant.name.replaceFirstChar { it.uppercase() }
-    val profile = if (variant.buildType == "release") "android-release" else "android-dev"
+    val release = variant.buildType == "release"
+    val profile = if (release) "android-release" else "android-dev"
+    val abis = if (release) releaseAbis else debugAbis
+    val bindingTarget = if (release) "aarch64-linux-android" else "x86_64-linux-android"
     val jniLibs = "build/rust/${variant.name}/jniLibs"
     val uniffi = "build/generated/uniffi/${variant.name}"
     variant.sources.java?.addStaticSourceDirectory(uniffi)
@@ -79,7 +85,7 @@ androidComponents.onVariants { variant ->
         description = "Builds the plaivo-ffi Rust library for Android ABIs with the $profile profile."
         workingDir = workspace
         commandLine(
-            listOf("cargo", "ndk", "-t", "arm64-v8a", "-t", "armeabi-v7a", "-P", "24", "-o", file(jniLibs).absolutePath) +
+            listOf("cargo", "ndk") + abis.flatMap { listOf("-t", it) } + listOf("-P", "24", "-o", file(jniLibs).absolutePath) +
                 listOf("build", "-p", "plaivo-ffi", "--profile", profile),
         )
         val ndk = ndkDir
@@ -90,7 +96,7 @@ androidComponents.onVariants { variant ->
         description = "Generates Kotlin UniFFI bindings from the $profile Rust library."
         dependsOn(buildRust)
         workingDir = workspace
-        val lib = File(workspace, "target/aarch64-linux-android/$profile/libplaivo_ffi.so").absolutePath
+        val lib = File(workspace, "target/$bindingTarget/$profile/libplaivo_ffi.so").absolutePath
         commandLine("cargo", "run", "-q", "-p", "uniffi-bindgen", "--", "generate", "--library", lib, "--language", "kotlin", "--no-format", "--out-dir", file(uniffi).absolutePath)
     }
 

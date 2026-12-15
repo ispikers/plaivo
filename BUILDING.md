@@ -53,10 +53,10 @@ libmpv itself is built by `deps/build-libmpv.sh` and the `libmpv` workflow. Chan
 
 ## Android app
 
-One APK covers phones, tablets and Android TV, for Android 9+ on arm64 and armv7. You need the Android SDK, the NDK version in `android/app/build.gradle.kts`, JDK 17, and:
+One APK covers phones, tablets and Android TV, for Android 9+ on arm64 and armv7. Debug builds are x86_64 only, for the emulator. You need the Android SDK, the NDK version in `android/app/build.gradle.kts`, JDK 17, and:
 
 ```
-rustup target add aarch64-linux-android armv7-linux-androideabi
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo install cargo-ndk
 ```
 
