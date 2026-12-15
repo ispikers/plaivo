@@ -793,7 +793,7 @@ h2 {
 }
 
 .foot-note {
-	flex: 1;
+	flex: 1 1 20rem;
 }
 
 @media (max-width: 960px) {
