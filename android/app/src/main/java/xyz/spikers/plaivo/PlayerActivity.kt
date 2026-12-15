@@ -41,6 +41,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.ui.AspectRatioFrameLayout
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -66,7 +67,6 @@ import uniffi.plaivo_ffi.pickTracks
 import uniffi.plaivo_ffi.scaleLabel
 import uniffi.plaivo_ffi.seekCancelsAutoSkip
 import uniffi.plaivo_ffi.setPlaybackQuality
-import kotlin.time.Duration.Companion.milliseconds
 
 val Scale.label
     get() = scaleLabel(this)
