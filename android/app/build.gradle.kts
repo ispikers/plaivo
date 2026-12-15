@@ -27,11 +27,8 @@ val cargoVersion =
         .first { it.startsWith("version = \"") }
         .substringAfter('"')
         .substringBefore('"')
-val cargoVersionCode =
-    cargoVersion.substringBefore('-').split('.').map(String::toInt).let { (major, minor, patch) ->
-        require(minor < 100 && patch < 100) { "versionCode needs minor and patch below 100, got $cargoVersion" }
-        major * 10_000 + minor * 100 + patch
-    }
+val commitCount =
+    providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }.standardOutput.asText.get().trim().toInt()
 val releaseAbis = listOf("arm64-v8a", "armeabi-v7a")
 val debugAbis = listOf("x86_64")
 
@@ -44,7 +41,7 @@ android {
         applicationId = "xyz.spikers.plaivo"
         minSdk = 28
         targetSdk = 37
-        versionCode = cargoVersionCode
+        versionCode = commitCount
         versionName = cargoVersion
     }
 

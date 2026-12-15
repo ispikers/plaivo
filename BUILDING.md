@@ -67,7 +67,7 @@ gradlew.bat assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-`preBuild` compiles the Rust library and generates the Kotlin bindings, so the first build is slow. `assembleRelease` gives an unsigned APK to sign with `apksigner`. Format with `gradlew spotlessApply`, lint with `gradlew lintDebug`.
+`preBuild` compiles the Rust library and generates the Kotlin bindings, so the first build is slow. `assembleRelease` gives an unsigned APK to sign with `apksigner`. The version name is the crate version; the version code is the git commit count, so commit before building each bundle for Google Play, and build from `main`. Format with `gradlew spotlessApply`, lint with `gradlew lintDebug`.
 
 ## Build-time variables
 
