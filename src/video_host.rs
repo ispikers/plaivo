@@ -102,15 +102,7 @@ mod imp {
         }
 
         pub fn set_cursor_hidden(&self, hidden: bool) {
-            CURSOR_HIDDEN.store(hidden, Ordering::Relaxed);
-            // SAFETY: SetCursor accepts null, and IDC_ARROW is a system cursor.
-            unsafe {
-                SetCursor(if hidden {
-                    std::ptr::null_mut()
-                } else {
-                    LoadCursorW(std::ptr::null_mut(), IDC_ARROW)
-                })
-            };
+            show_cursor(!hidden);
         }
     }
 
@@ -128,6 +120,14 @@ mod imp {
         if let RawWindowHandle::Win32(h) = raw {
             // SAFETY: the handle comes from a live GPUI window.
             unsafe { ShowWindow(h.hwnd.get() as HWND, SW_HIDE) };
+        }
+    }
+
+    // ShowCursor is counted, so only real transitions may call it; GPUI's own SetCursor calls would undo a null cursor.
+    fn show_cursor(show: bool) {
+        if CURSOR_HIDDEN.swap(!show, Ordering::Relaxed) == show {
+            // SAFETY: ShowCursor has no preconditions.
+            unsafe { ShowCursor(show.into()) };
         }
     }
 
@@ -171,13 +171,9 @@ mod imp {
             if msg == WM_SIZE && SHOWN.load(Ordering::Relaxed) {
                 place(hwnd, data as HWND);
             }
-            // GPUI sets the cursor on every WM_SETCURSOR; while the player has hidden it, answer first.
-            if msg == WM_SETCURSOR
-                && (lp & 0xffff) as u32 == HTCLIENT
-                && CURSOR_HIDDEN.load(Ordering::Relaxed)
-            {
-                SetCursor(std::ptr::null_mut());
-                return 1;
+            // Moving over the title bar doesn't wake the controls, so bring the cursor back here.
+            if msg == WM_SETCURSOR && (lp & 0xffff) as u32 != HTCLIENT {
+                show_cursor(true);
             }
             DefSubclassProc(hwnd, msg, wp, lp)
         }
