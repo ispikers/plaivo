@@ -274,6 +274,7 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
     var library by remember { mutableStateOf<Section?>(null) }
     val discover = remember { discoverId() }
     var connections by remember { mutableStateOf(false) }
+    var settingsVisit by remember { mutableIntStateOf(0) }
     val plex = remember { core.signedIn() }
     val tabs = remember { PhoneTab.entries.filter { it != PhoneTab.Watchlist || plex } }
     val open = { card: MediaCard ->
@@ -377,6 +378,10 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
                 tabs,
                 onTab = {
                     if (it == tab && it == PhoneTab.Libraries) library = null
+                    if (it == tab && it == PhoneTab.Settings) {
+                        connections = false
+                        settingsVisit++
+                    }
                     tab = it
                 },
             ) {
@@ -404,7 +409,7 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
                             library?.let { lib -> libraryScreen(lib) } ?: PhoneLibraries(shown) { library = it }
                         PhoneTab.Watchlist -> WatchlistScreen(open)
                         PhoneTab.Downloads -> DownloadsScreen(play)
-                        PhoneTab.Settings -> settingsScreen()
+                        PhoneTab.Settings -> key(settingsVisit) { settingsScreen() }
                     }
                 }
             }
