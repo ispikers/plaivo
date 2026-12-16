@@ -10,6 +10,10 @@ use anyhow::{Context, bail, ensure};
 use sha2::{Digest, Sha256};
 
 const REPO: &str = "ispikers/plaivo";
+const NUVIO_LIBASS: &str = "NuvioMedia/nuvio-libass";
+const NUVIO_LIBASS_TAG: &str = "v0.0.18";
+const NUVIO_LIBASS_SHA256: &str =
+    "e83c95740f24cd0ac60e4eb5f238f9b3e8a82ebc740b63ad4fafae50af282fc3";
 const ENTITLEMENTS: &str = "xtask/resources/Plaivo.entitlements";
 
 fn main() -> anyhow::Result<()> {
@@ -17,11 +21,12 @@ fn main() -> anyhow::Result<()> {
     let flag = |f: &str| args.iter().any(|a| a == f);
     match args.first().map(String::as_str) {
         Some("libmpv") => libmpv(),
+        Some("libass") => libass(),
         Some("bundle") => bundle(flag("--release"), flag("--open")).map(drop),
         Some("installer") => installer(),
         Some("release") => release(args.get(1).context("usage: release <version>")?),
         _ => bail!(
-            "usage: cargo run -p xtask -- libmpv | bundle [--release] [--open] | installer | release <version>"
+            "usage: cargo run -p xtask -- libmpv | libass | bundle [--release] [--open] | installer | release <version>"
         ),
     }
 }
@@ -416,14 +421,8 @@ fn libmpv() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let archive = download(&pin.tag, asset)?;
-    let sha256 = format!("{:x}", Sha256::digest(&archive));
-    ensure!(
-        sha256 == pin.sha256,
-        "{asset} in {} has sha256 {sha256}, but deps/libmpv.env pins {}",
-        pin.tag,
-        pin.sha256
-    );
+    let archive = download(REPO, &pin.tag, asset, &pin.sha256)
+        .context("cannot install libmpv; a missing release comes from the libmpv workflow")?;
 
     std::fs::create_dir_all(&dir)?;
     for entry in std::fs::read_dir(&dir)? {
@@ -448,15 +447,43 @@ fn libmpv() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn download(tag: &str, asset: &str) -> anyhow::Result<Vec<u8>> {
+fn libass() -> anyhow::Result<()> {
+    let dir = root().join("deps/android");
+    let aar = dir.join("nuvio-libass.aar");
+    if std::fs::read(&aar).is_ok_and(|b| sha256(&b) == NUVIO_LIBASS_SHA256) {
+        return Ok(());
+    }
+    let bytes = download(
+        NUVIO_LIBASS,
+        NUVIO_LIBASS_TAG,
+        "nuvio-libass-release.aar",
+        NUVIO_LIBASS_SHA256,
+    )?;
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(&aar, bytes)?;
+    println!("installed nuvio-libass {NUVIO_LIBASS_TAG} into deps/android");
+    Ok(())
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn download(repo: &str, tag: &str, asset: &str, pinned: &str) -> anyhow::Result<Vec<u8>> {
     println!("downloading {asset} from {tag}");
-    let mut body = ureq::get(format!(
-        "https://github.com/{REPO}/releases/download/{tag}/{asset}"
+    let bytes = ureq::get(format!(
+        "https://github.com/{repo}/releases/download/{tag}/{asset}"
     ))
     .call()
-    .with_context(|| {
-        format!("{asset} not found in release {tag} on {REPO}; run the libmpv workflow")
-    })?
-    .into_body();
-    Ok(body.with_config().limit(1 << 30).read_to_vec()?)
+    .with_context(|| format!("{asset} not found in release {tag} on {repo}"))?
+    .into_body()
+    .with_config()
+    .limit(1 << 30)
+    .read_to_vec()?;
+    let actual = sha256(&bytes);
+    ensure!(
+        actual == pinned,
+        "{asset} in {tag} has sha256 {actual}, but {pinned} is pinned"
+    );
+    Ok(bytes)
 }

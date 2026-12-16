@@ -140,6 +140,7 @@ class PlayerActivity : ComponentActivity() {
 
     val qualities by lazy { core.qualities() }
     val prefs: Settings = core.settings()
+    val ass = assHandler(prefs)
     var upNextCancelled by mutableStateOf(false)
         private set
 
@@ -199,10 +200,11 @@ class PlayerActivity : ComponentActivity() {
                 MediaCodecUtil.getDecoderInfos(mime, secure, tunneling).filterNot { it.name.startsWith("c2.goldfish.") }
             }
         exo =
-            ExoPlayer.Builder(this, renderers)
+            ExoPlayer.Builder(this, renderers, assMediaSources(this, ass))
                 .setAudioAttributes(AudioAttributes.DEFAULT, true)
                 .setHandleAudioBecomingNoisy(true)
                 .build()
+        ass.init(exo)
         sessionPlayer = SessionPlayer(this)
         Watch.player = this
         exo.addListener(
@@ -641,7 +643,9 @@ class PlayerActivity : ComponentActivity() {
                         val detail =
                             listOfNotNull(
                                     f.label?.takeIf { language != null && it != language },
-                                    codecName(f.sampleMimeType ?: f.codecs),
+                                    codecName(
+                                        f.sampleMimeType.takeIf { it != MimeTypes.APPLICATION_MEDIA3_CUES } ?: f.codecs
+                                    ),
                                     channelLayout(f.channelCount).takeIf { type == C.TRACK_TYPE_AUDIO },
                                     "Forced".takeIf { f.selectionFlags and C.SELECTION_FLAG_FORCED != 0 },
                                 )
@@ -757,6 +761,7 @@ class PlayerActivity : ComponentActivity() {
         if (Watch.player === this) Watch.player = null
         playback?.takeIf { it !== ended }?.let { end(it) }
         if (::exo.isInitialized) exo.release()
+        ass.release()
         super.onDestroy()
     }
 
@@ -846,6 +851,7 @@ private fun codecName(mime: String?): String =
         "x-subrip" -> "SRT"
         "x-ssa" -> "ASS"
         "vtt" -> "WebVTT"
+        "x-quicktime-tx3g" -> "TX3G"
         "pgs" -> "PGS"
         else -> mime.substringAfter('/').removePrefix("x-").uppercase()
     }

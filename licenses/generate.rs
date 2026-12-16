@@ -50,7 +50,7 @@ pub fn assert_matches_cargo_tree(package: &str) {
 }
 "#;
 
-pub fn write_licenses(manifest: Option<&str>) {
+pub fn write_licenses(manifest: &str) {
     let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let package = std::env::var("CARGO_PKG_NAME").unwrap();
     let target = std::env::var("TARGET").unwrap();
@@ -92,7 +92,7 @@ pub fn write_licenses(manifest: Option<&str>) {
         .collect();
 
     let mut entries: Vec<(String, String, String, Vec<String>)> =
-        manifest.map_or_default(|m| manifest_entries(&licenses, m));
+        manifest_entries(&licenses, manifest);
     let manifest_len = entries.len();
     for (name, version) in runtime_crates(&dir, &package, &target)
         .iter()

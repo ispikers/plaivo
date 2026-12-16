@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 fn main() {
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    licenses::write_licenses(Some("desktop.json"));
+    licenses::write_licenses("desktop.json");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let deps = root.join("deps");
     println!(

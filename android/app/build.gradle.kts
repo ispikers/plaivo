@@ -82,7 +82,7 @@ androidComponents.onVariants { variant ->
         description = "Builds the plaivo-ffi Rust library for Android ABIs with the $profile profile."
         workingDir = workspace
         commandLine(
-            listOf("cargo", "ndk") + abis.flatMap { listOf("-t", it) } + listOf("-P", "24", "-o", file(jniLibs).absolutePath) +
+            listOf("cargo", "ndk") + abis.flatMap { listOf("-t", it) } + listOf("-P", "24", "--link-libcxx-shared", "-o", file(jniLibs).absolutePath) +
                 listOf("build", "-p", "plaivo-ffi", "--profile", profile),
         )
         val ndk = ndkDir
@@ -156,6 +156,12 @@ androidComponents.onVariants { variant ->
     tasks.matching { it.name == "assemble$name" }.configureEach { dependsOn(check) }
 }
 
+val fetchLibass = tasks.register<Exec>("fetchLibass") {
+    description = "Downloads the pinned nuvio-libass AAR into deps/android."
+    workingDir = workspace
+    commandLine("cargo", "run", "-q", "-p", "xtask", "--", "libass")
+}
+
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.compose.foundation:foundation")
@@ -167,6 +173,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.11.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
+    implementation(files(File(workspace, "deps/android/nuvio-libass.aar")) { builtBy(fetchLibass) })
     implementation("io.coil-kt.coil3:coil-compose:3.6.3")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
     implementation("net.java.dev.jna:jna:5.19.1@aar")

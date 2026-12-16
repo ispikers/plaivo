@@ -2,5 +2,5 @@
 mod licenses;
 
 fn main() {
-    licenses::write_licenses(None);
+    licenses::write_licenses("android.json");
 }

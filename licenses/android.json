@@ -1,0 +1,11 @@
+[
+  {"name": "Expat", "version": "", "license": "MIT", "files": ["libmpv/expat.txt"]},
+  {"name": "Fontconfig", "version": "", "license": "HPND-sell-variant", "files": ["libmpv/fontconfig.txt"]},
+  {"name": "FreeType", "version": "", "license": "FTL", "files": ["libmpv/freetype.txt"]},
+  {"name": "FriBidi", "version": "", "license": "LGPL-2.1-or-later", "files": ["libmpv/fribidi-notice.txt", "LGPL-2.1.txt"]},
+  {"name": "HarfBuzz", "version": "", "license": "MIT-Modern-Variant", "files": ["libmpv/harfbuzz.txt"]},
+  {"name": "libass (mpvNova fork)", "version": "", "license": "ISC", "files": ["libmpv/libass.txt"]},
+  {"name": "libc++", "version": "", "license": "Apache-2.0 WITH LLVM-exception", "files": ["libcxx.txt"]},
+  {"name": "libunibreak", "version": "", "license": "Zlib", "files": ["libmpv/libunibreak.txt"]},
+  {"name": "nuvio-libass", "version": "", "license": "MIT", "files": ["nuvio-libass.txt"]}
+]

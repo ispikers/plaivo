@@ -91,6 +91,7 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import com.nuvio.tv.libass.media.widget.AssSubtitleSurfaceView
 import java.util.Date
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -118,7 +119,6 @@ private enum class Panel(val title: String, val parent: Panel? = null) {
 private enum class Target {
     Play,
     Timeline,
-    Skip,
 }
 
 private val white = Color.White
@@ -138,6 +138,7 @@ fun PlayerScreen(player: PlayerActivity) {
     var lastInput by remember { mutableLongStateOf(0L) }
     var panel by remember { mutableStateOf<Panel?>(null) }
     var target by remember { mutableStateOf<Target?>(Target.Play) }
+    var stranded by remember { mutableStateOf(false) }
     var swallow by remember { mutableStateOf<Key?>(null) }
     var hint by remember { mutableStateOf<Pair<Glyph, String>?>(null) }
     var upNext by remember { mutableStateOf<Double?>(null) }
@@ -149,7 +150,6 @@ fun PlayerScreen(player: PlayerActivity) {
     val root = remember { FocusRequester() }
     val playButton = remember { FocusRequester() }
     val timeline = remember { FocusRequester() }
-    val skipButton = remember { FocusRequester() }
     val room = Watch.state?.takeIf { Watch.inRoom }
 
     LaunchedEffect(Unit) {
@@ -214,16 +214,12 @@ fun PlayerScreen(player: PlayerActivity) {
             runCatching { root.requestFocus() }
         }
     }
-    LaunchedEffect(controls, target, skip != null) {
-        val t = target ?: return@LaunchedEffect
-        if (!controls || touch) return@LaunchedEffect
+    LaunchedEffect(controls, target, stranded) {
+        if (!controls || touch || (target == null && !stranded)) return@LaunchedEffect
         delay(16)
         runCatching {
-            when (t) {
-                Target.Play -> playButton.requestFocus()
-                Target.Timeline -> timeline.requestFocus()
-                Target.Skip -> if (skip != null) skipButton.requestFocus() else playButton.requestFocus()
-            }
+            if (target == Target.Timeline) timeline.requestFocus()
+            else if (target == Target.Play || stranded) playButton.requestFocus()
         }
         target = null
     }
@@ -345,9 +341,12 @@ fun PlayerScreen(player: PlayerActivity) {
                 }
                 true
             }
+            .onFocusChanged { stranded = it.isFocused }
             .focusRequester(root)
             .focusable()
     ) {
+        var assSurface by remember { mutableStateOf<AssSubtitleSurfaceView?>(null) }
+        LaunchedEffect(player.tracksVersion) { assSurface?.invalidateSubtitles() }
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -355,6 +354,7 @@ fun PlayerScreen(player: PlayerActivity) {
                     isFocusable = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     subtitleView?.let { styleSubtitles(it, player.prefs) }
+                    assSurface = addAssSurface(player.ass)
                     this.player = exo
                 }
             },
@@ -639,7 +639,7 @@ fun PlayerScreen(player: PlayerActivity) {
             val source = remember { MutableInteractionSource() }
             FocusSurface(
                 skipNow,
-                corner.focusRequester(skipButton).tap(touch, source, onClick = skipNow),
+                corner.tap(touch, source, onClick = skipNow),
                 CircleShape,
                 Palette.text,
                 Palette.bg,
@@ -1282,7 +1282,6 @@ private fun styleSubtitles(view: SubtitleView, s: Settings) {
     view.setStyle(
         CaptionStyleCompat(color, back, android.graphics.Color.TRANSPARENT, edge, android.graphics.Color.BLACK, null)
     )
-    view.setApplyEmbeddedFontSizes(false)
     view.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * s.subtitleSize.toFloat() / 100f)
     view.setBottomPaddingFraction(
         SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION + (100 - s.subtitlePosition.toInt().coerceAtMost(100)) / 100f
