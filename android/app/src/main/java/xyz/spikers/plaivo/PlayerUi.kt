@@ -1282,6 +1282,7 @@ private fun styleSubtitles(view: SubtitleView, s: Settings) {
     view.setStyle(
         CaptionStyleCompat(color, back, android.graphics.Color.TRANSPARENT, edge, android.graphics.Color.BLACK, null)
     )
+    view.setApplyEmbeddedFontSizes(false)
     view.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * s.subtitleSize.toFloat() / 100f)
     view.setBottomPaddingFraction(
         SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION + (100 - s.subtitlePosition.toInt().coerceAtMost(100)) / 100f

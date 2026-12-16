@@ -52,12 +52,12 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.LocalTextStyle
 import androidx.tv.material3.Text
 import coil3.SingletonImageLoader
 import kotlinx.coroutines.launch
@@ -126,7 +126,7 @@ private fun SubtitlePreview(s: Settings) {
                     color = Color.Black,
                     fontSize = size,
                     fontWeight = FontWeight.SemiBold,
-                    style = TextStyle(drawStyle = Stroke(width = 6f)),
+                    style = LocalTextStyle.current.copy(drawStyle = Stroke(width = 6f)),
                 )
             Text(text, color = color, fontSize = size, fontWeight = FontWeight.SemiBold)
         }
