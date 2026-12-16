@@ -353,13 +353,15 @@ fun PlayerScreen(player: PlayerActivity) {
                 PlayerView(ctx).apply {
                     useController = false
                     isFocusable = false
-                    keepScreenOn = true
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     subtitleView?.let { styleSubtitles(it, player.prefs) }
                     this.player = exo
                 }
             },
-            update = { it.resizeMode = player.scale.resize },
+            update = {
+                it.resizeMode = player.scale.resize
+                it.keepScreenOn = !paused || room != null
+            },
             modifier = Modifier.fillMaxSize(),
         )
 
