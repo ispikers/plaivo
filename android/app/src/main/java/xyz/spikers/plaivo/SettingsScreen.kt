@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,12 +50,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.LocalTextStyle
@@ -75,6 +83,7 @@ import uniffi.plaivo_ffi.Service
 import uniffi.plaivo_ffi.Settings
 import uniffi.plaivo_ffi.SkipMode
 import uniffi.plaivo_ffi.Status
+import uniffi.plaivo_ffi.Steps
 import uniffi.plaivo_ffi.SubtitleMode
 import uniffi.plaivo_ffi.Theme as CoreTheme
 import uniffi.plaivo_ffi.ViewMode
@@ -86,6 +95,7 @@ import uniffi.plaivo_ffi.hideServer
 import uniffi.plaivo_ffi.languageName
 import uniffi.plaivo_ffi.languages
 import uniffi.plaivo_ffi.moveLibrary
+import uniffi.plaivo_ffi.settingSteps
 import uniffi.plaivo_ffi.skipModeLabel
 import uniffi.plaivo_ffi.subtitleColors
 import uniffi.plaivo_ffi.subtitleModeLabel
@@ -108,7 +118,7 @@ private val PREVIEW_HEIGHT = 120.dp
 private fun SubtitlePreview(s: Settings) {
     val color = runCatching { Color(("FF" + s.subtitleColor).toLong(16)) }.getOrDefault(Color.White)
     val size = (16f * s.subtitleSize.toFloat() / 100f).sp
-    val lift = (100 - s.subtitlePosition.toInt().coerceAtMost(100)) / 100f
+    val lift = s.subtitleLift.toFloat() / 100f
     val back = s.subtitleBackground.toInt().coerceAtMost(100) / 100f
     val text = "Subtitles will look like this"
     Box(
@@ -186,19 +196,18 @@ private enum class Category(val title: String, val glyph: Glyph, val parent: Cat
     About("About", Glyph.Info),
 }
 
-private val COUNTDOWNS = listOf(0u, 3u, 5u, 10u, 15u, 20u, 30u)
-private val DELAYS = listOf(-15, -10, -5, -3, -2, -1, 0, 1, 2, 3, 5, 10, 15)
-private val SEEK_SMALL = listOf(5u, 10u, 15u, 20u, 30u)
-private val SEEK_LARGE = listOf(30u, 60u, 90u, 120u, 300u)
-private val SUBTITLE_SIZES = listOf(50u, 75u, 100u, 125u, 150u, 175u, 200u)
+private val STEPS = settingSteps()
 private val SUBTITLE_OUTLINES = listOf(0u, 3u)
-private val SUBTITLE_BACKGROUNDS = listOf(0u, 25u, 50u, 75u, 100u)
-private val SUBTITLE_POSITIONS = (50u..100u step 5).reversed().toList()
 private val SUBTITLE_COLORS = subtitleColors()
 private val accountWrites = Mutex()
 private val DENSITIES = densityLabels()
+private val DENSITY_STEPS = Steps(1u, DENSITIES.size.toUInt(), 1u)
+private val WIDE_VALUE = 72.dp
 
-private fun <T> List<T>.after(value: T) = this[(indexOf(value) + 1) % size]
+private fun <T> List<T>.after(value: T, by: Int = 1) = this[(indexOf(value) + by).mod(size)]
+
+private fun Steps.nudge(value: UInt, direction: Int) =
+    (value.toInt() + direction * by.toInt()).coerceIn(min.toInt(), max.toInt()).toUInt()
 
 private fun densityLabel(density: UInt) = DENSITIES[density.toInt().coerceIn(1, DENSITIES.size) - 1]
 
@@ -303,6 +312,9 @@ private val SubtitleMode.label
 
 private val Settings.languages
     get() = LanguagePrefs(audioLanguage, subtitleLanguage, subtitleMode)
+
+private val Settings.subtitleLift
+    get() = 100u - subtitlePosition.coerceAtMost(100u)
 
 private fun offOr(value: UInt, text: String) = if (value == 0u) "Off" else text
 
@@ -744,39 +756,43 @@ fun SettingsScreen(
                         onClick = { picker = Picker.Theme },
                     )
                     SectionTitle("Library & cards")
-                    SettingsRow(
-                        Glyph.Sort,
+                    StepperRow(
                         "View mode",
                         "How libraries are shown",
-                        onClick = { onEdit { it.copy(viewMode = ViewMode.entries.after(it.viewMode)) } },
-                    ) {
-                        Value(settings.viewMode.label)
+                        settings.viewMode.label,
+                        Glyph.Sort,
+                        WIDE_VALUE,
+                    ) { by ->
+                        onEdit { it.copy(viewMode = ViewMode.entries.after(it.viewMode, by)) }
                     }
-                    SettingsRow(
-                        Glyph.Movie,
+                    RangeRow(
                         "Library density",
                         "Size of posters on Home, in libraries and in search",
-                        onClick = {
-                            onEdit { it.copy(density = (1u..DENSITIES.size.toUInt()).toList().after(it.density)) }
-                        },
-                    ) {
-                        Value(densityLabel(settings.density))
+                        settings.density,
+                        densityLabel(settings.density),
+                        DENSITY_STEPS,
+                        Glyph.Movie,
+                        WIDE_VALUE,
+                    ) { next ->
+                        onEdit { it.copy(density = next(it.density)) }
                     }
-                    SettingsRow(
-                        Glyph.ScaleFit,
+                    StepperRow(
                         "Grid spacing",
                         "Space between posters",
-                        onClick = { onEdit { it.copy(gridSpacing = GridSpacing.entries.after(it.gridSpacing)) } },
-                    ) {
-                        Value(settings.gridSpacing.label)
+                        settings.gridSpacing.label,
+                        Glyph.ScaleFit,
+                        WIDE_VALUE,
+                    ) { by ->
+                        onEdit { it.copy(gridSpacing = GridSpacing.entries.after(it.gridSpacing, by)) }
                     }
-                    SettingsRow(
-                        Glyph.Tv,
+                    StepperRow(
                         "Episode poster style",
                         "Art used for episode cards",
-                        onClick = { onEdit { it.copy(episodePoster = EpisodePoster.entries.after(it.episodePoster)) } },
-                    ) {
-                        Value(settings.episodePoster.label)
+                        settings.episodePoster.label,
+                        Glyph.Tv,
+                        WIDE_VALUE,
+                    ) { by ->
+                        onEdit { it.copy(episodePoster = EpisodePoster.entries.after(it.episodePoster, by)) }
                     }
                     SettingsRow(
                         null,
@@ -845,64 +861,57 @@ fun SettingsScreen(
                         Switch(settings.autoplayNext)
                     }
                     if (settings.autoplayNext) {
-                        SettingsRow(
-                            null,
+                        RangeRow(
                             "Countdown",
                             "Seconds before the next video plays",
-                            onClick = { onEdit { it.copy(autoplayCountdown = COUNTDOWNS.after(it.autoplayCountdown)) } },
-                        ) {
-                            Value("${settings.autoplayCountdown} s")
+                            settings.autoplayCountdown,
+                            "${settings.autoplayCountdown} s",
+                            STEPS.countdown,
+                        ) { next ->
+                            onEdit { it.copy(autoplayCountdown = next(it.autoplayCountdown)) }
                         }
                     }
                     SectionTitle("Skip markers")
-                    SettingsRow(
-                        null,
-                        "Intro",
-                        "Opening titles and recaps",
-                        onClick = { onEdit { it.copy(skipIntro = SkipMode.entries.after(it.skipIntro)) } },
-                    ) {
-                        Value(settings.skipIntro.label)
+                    StepperRow("Intro", "Opening titles and recaps", settings.skipIntro.label) { by ->
+                        onEdit { it.copy(skipIntro = SkipMode.entries.after(it.skipIntro, by)) }
                     }
                     if (settings.skipIntro == SkipMode.AUTO) {
                         DelayRow(
                             "Seconds after the intro starts to skip it; negative skips earlier",
                             settings.skipIntroDelay,
-                        ) {
-                            onEdit { it.copy(skipIntroDelay = DELAYS.after(it.skipIntroDelay)) }
+                        ) { next ->
+                            onEdit { it.copy(skipIntroDelay = next(it.skipIntroDelay)) }
                         }
                     }
-                    SettingsRow(
-                        null,
-                        "Credits",
-                        "End credits",
-                        onClick = { onEdit { it.copy(skipCredits = SkipMode.entries.after(it.skipCredits)) } },
-                    ) {
-                        Value(settings.skipCredits.label)
+                    StepperRow("Credits", "End credits", settings.skipCredits.label) { by ->
+                        onEdit { it.copy(skipCredits = SkipMode.entries.after(it.skipCredits, by)) }
                     }
                     if (settings.skipCredits == SkipMode.AUTO) {
                         DelayRow(
                             "Seconds after the credits start to skip them; negative skips earlier",
                             settings.skipCreditsDelay,
-                        ) {
-                            onEdit { it.copy(skipCreditsDelay = DELAYS.after(it.skipCreditsDelay)) }
+                        ) { next ->
+                            onEdit { it.copy(skipCreditsDelay = next(it.skipCreditsDelay)) }
                         }
                     }
                     SectionTitle("Seeking")
-                    SettingsRow(
-                        null,
+                    RangeRow(
                         "Small step",
                         "Left and right on the remote",
-                        onClick = { onEdit { it.copy(seekSmall = SEEK_SMALL.after(it.seekSmall)) } },
-                    ) {
-                        Value("${settings.seekSmall} s")
+                        settings.seekSmall,
+                        "${settings.seekSmall} s",
+                        STEPS.seekSmall,
+                    ) { next ->
+                        onEdit { it.copy(seekSmall = next(it.seekSmall)) }
                     }
-                    SettingsRow(
-                        null,
+                    RangeRow(
                         "Large step",
                         "Holding left or right, and fast-forward or rewind",
-                        onClick = { onEdit { it.copy(seekLarge = SEEK_LARGE.after(it.seekLarge)) } },
-                    ) {
-                        Value("${settings.seekLarge} s")
+                        settings.seekLarge,
+                        "${settings.seekLarge} s",
+                        STEPS.seekLarge,
+                    ) { next ->
+                        onEdit { it.copy(seekLarge = next(it.seekLarge)) }
                     }
                 }
                 Category.PlaybackOverride ->
@@ -1009,60 +1018,50 @@ fun SettingsScreen(
                     )
                     SectionTitle("Subtitle style")
                     SubtitlePreview(settings)
-                    SettingsRow(
-                        null,
+                    RangeRow(
                         "Size",
                         "Text size",
-                        onClick = { onEdit { it.copy(subtitleSize = SUBTITLE_SIZES.after(it.subtitleSize)) } },
-                    ) {
-                        Value("${settings.subtitleSize}%")
+                        settings.subtitleSize,
+                        "${settings.subtitleSize}%",
+                        STEPS.subtitleSize,
+                    ) { next ->
+                        onEdit { it.copy(subtitleSize = next(it.subtitleSize)) }
                     }
-                    SettingsRow(
-                        null,
+                    StepperRow(
                         "Colour",
                         "Text colour",
-                        onClick = {
-                            onEdit {
-                                it.copy(
-                                    subtitleColor =
-                                        SUBTITLE_COLORS.map { c -> c.hex }.after(it.subtitleColor.uppercase())
-                                )
-                            }
-                        },
-                    ) {
-                        Value(
-                            SUBTITLE_COLORS.firstOrNull { it.hex.equals(settings.subtitleColor, ignoreCase = true) }
-                                ?.name ?: settings.subtitleColor
-                        )
+                        SUBTITLE_COLORS.firstOrNull { it.hex.equals(settings.subtitleColor, ignoreCase = true) }?.name
+                            ?: settings.subtitleColor,
+                    ) { by ->
+                        onEdit {
+                            it.copy(
+                                subtitleColor =
+                                    SUBTITLE_COLORS.map { c -> c.hex }.after(it.subtitleColor.uppercase(), by)
+                            )
+                        }
                     }
-                    SettingsRow(
-                        null,
-                        "Outline",
-                        "Black outline around the text",
-                        onClick = { onEdit { it.copy(subtitleOutline = SUBTITLE_OUTLINES.after(it.subtitleOutline)) } },
-                    ) {
-                        Value(offOr(settings.subtitleOutline, "On"))
+                    StepperRow("Outline", "Black outline around the text", offOr(settings.subtitleOutline, "On")) { by
+                        ->
+                        onEdit { it.copy(subtitleOutline = SUBTITLE_OUTLINES.after(it.subtitleOutline, by)) }
                     }
-                    SettingsRow(
-                        null,
+                    RangeRow(
                         "Background",
                         "Opacity of the box behind the text",
-                        onClick = {
-                            onEdit { it.copy(subtitleBackground = SUBTITLE_BACKGROUNDS.after(it.subtitleBackground)) }
-                        },
-                    ) {
-                        Value(offOr(settings.subtitleBackground, "${settings.subtitleBackground}%"))
+                        settings.subtitleBackground,
+                        offOr(settings.subtitleBackground, "${settings.subtitleBackground}%"),
+                        STEPS.subtitleBackground,
+                    ) { next ->
+                        onEdit { it.copy(subtitleBackground = next(it.subtitleBackground)) }
                     }
-                    SettingsRow(
-                        null,
+                    val lift = settings.subtitleLift
+                    RangeRow(
                         "Position",
                         "Height above the bottom of the video",
-                        onClick = {
-                            onEdit { it.copy(subtitlePosition = SUBTITLE_POSITIONS.after(it.subtitlePosition)) }
-                        },
-                    ) {
-                        val lift = 100u - settings.subtitlePosition.coerceAtMost(100u)
-                        Value(if (lift == 0u) "Bottom" else "$lift% up")
+                        lift,
+                        if (lift == 0u) "Bottom" else "$lift% up",
+                        STEPS.subtitleLift,
+                    ) { next ->
+                        onEdit { it.copy(subtitlePosition = 100u - next(it.subtitleLift)) }
                     }
                 }
                 Category.Override ->
@@ -1311,8 +1310,74 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun DelayRow(detail: String, seconds: Int, onClick: () -> Unit) {
-    SettingsRow(null, "Delay", detail, onClick = onClick) { Value("%+d s".format(seconds)) }
+private fun StepperRow(
+    title: String,
+    detail: String,
+    value: String,
+    glyph: Glyph? = null,
+    valueWidth: Dp = 52.dp,
+    canLower: Boolean = true,
+    canRaise: Boolean = true,
+    onStep: (Int) -> Unit,
+) {
+    val touch = LocalTouch.current
+    val step = { by: Int -> if (if (by < 0) canLower else canRaise) onStep(by) }
+    val keys =
+        if (touch) Modifier
+        else
+            Modifier.onKeyEvent { e ->
+                val by =
+                    when (e.key) {
+                        Key.DirectionLeft -> -1
+                        Key.DirectionRight -> 1
+                        else -> return@onKeyEvent false
+                    }
+                if (e.type == KeyEventType.KeyDown) step(by)
+                true
+            }
+    SettingsRow(glyph, title, detail, keys, onClick = { step(1) }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StepArrow(Glyph.ChevronLeft, canLower) { step(-1) }
+            Text(
+                value,
+                Modifier.widthIn(min = valueWidth),
+                fontSize = 14.sp,
+                color = Palette.muted,
+                textAlign = TextAlign.Center,
+            )
+            StepArrow(Glyph.ChevronRight, canRaise) { step(1) }
+        }
+    }
+}
+
+@Composable
+private fun StepArrow(glyph: Glyph, enabled: Boolean, onClick: () -> Unit) {
+    if (LocalTouch.current) MoveButton(glyph, enabled, onClick)
+    else GlyphIcon(glyph, 22.dp, Palette.muted, Modifier.alpha(if (enabled) 1f else 0.35f))
+}
+
+@Composable
+private fun RangeRow(
+    title: String,
+    detail: String,
+    value: UInt,
+    label: String,
+    steps: Steps,
+    glyph: Glyph? = null,
+    valueWidth: Dp = 52.dp,
+    onChange: ((UInt) -> UInt) -> Unit,
+) {
+    StepperRow(title, detail, label, glyph, valueWidth, value > steps.min, value < steps.max) { by ->
+        onChange { steps.nudge(it, by) }
+    }
+}
+
+@Composable
+private fun DelayRow(detail: String, seconds: Int, onChange: ((Int) -> Int) -> Unit) {
+    val max = STEPS.skipDelayMax
+    StepperRow("Delay", detail, "%+d s".format(seconds), canLower = seconds > -max, canRaise = seconds < max) { by ->
+        onChange { (it + by).coerceIn(-max, max) }
+    }
 }
 
 @Composable
@@ -1340,6 +1405,8 @@ fun MoveButton(glyph: Glyph, enabled: Boolean, onClick: () -> Unit) {
             Glyph.ExpandLess -> "Move up"
             Glyph.ExpandMore -> "Move down"
             Glyph.Close -> "Remove"
+            Glyph.ChevronLeft -> "Previous value"
+            Glyph.ChevronRight -> "Next value"
             else -> glyph.name
         }
     if (LocalTouch.current) {
@@ -1409,7 +1476,7 @@ fun SettingsRow(
             Column(Modifier.weight(1f)) {
                 Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Palette.text, maxLines = 1)
                 if (detail.isNotEmpty())
-                    Text(detail, fontSize = 12.sp, color = Palette.muted, maxLines = if (touch) 2 else 1)
+                    Text(detail, fontSize = 12.sp, color = Palette.muted, maxLines = if (touch) 3 else 1)
             }
             trailing()
         }

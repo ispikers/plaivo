@@ -1,13 +1,22 @@
 use crate::app::{Category, Choice, Nav, Page, Plaivo};
 use crate::player::TrackKind;
 use crate::prefs::{self, LANGUAGES, LanguagePrefs, SubtitleMode};
-use crate::settings::{SUBTITLE_COLORS, Settings};
+use crate::settings::{
+    SUBTITLE_BACKGROUND_STEPS, SUBTITLE_COLORS, SUBTITLE_LIFT_STEPS, SUBTITLE_SIZE_STEPS, Settings,
+    Steps,
+};
 use crate::ui::settings::nudge;
 use crate::ui::theme::Icon;
 use crate::ui::widgets::{Step, Typed, chip, nav_row, row, section, stepper};
 use gpui::{Context, Div, FontWeight, Hsla, Keystroke, div, hsla, prelude::*, px, rgb};
 
 const PREVIEW_H: f32 = 150.;
+
+const OUTLINE_STEPS: Steps = Steps {
+    min: 0,
+    max: 6,
+    by: 1,
+};
 
 fn language_choices() -> impl Iterator<Item = (&'static str, &'static str)> {
     std::iter::once(("", "Any")).chain(LANGUAGES.iter().map(|(name, codes)| (codes[0], *name)))
@@ -227,7 +236,7 @@ impl Plaivo {
                 format!("{size}%"),
                 size,
                 |s| &mut s.subtitle_size,
-                move |v, step| nudge(v, step, 10, 50, 200, d.subtitle_size),
+                move |v, step| nudge(v, step, SUBTITLE_SIZE_STEPS, d.subtitle_size),
                 cx,
             ))
             .child(
@@ -241,7 +250,7 @@ impl Plaivo {
                 off_or(outline, outline.to_string()),
                 outline,
                 |s| &mut s.subtitle_outline,
-                move |v, step| nudge(v, step, 1, 0, 6, d.subtitle_outline),
+                move |v, step| nudge(v, step, OUTLINE_STEPS, d.subtitle_outline),
                 cx,
             ))
             .child(Self::style_row(
@@ -251,7 +260,7 @@ impl Plaivo {
                 off_or(background, format!("{background}%")),
                 background,
                 |s| &mut s.subtitle_background,
-                move |v, step| nudge(v, step, 25, 0, 100, d.subtitle_background),
+                move |v, step| nudge(v, step, SUBTITLE_BACKGROUND_STEPS, d.subtitle_background),
                 cx,
             ))
             .child(Self::style_row(
@@ -269,9 +278,7 @@ impl Plaivo {
                     100 - nudge(
                         100 - v.min(100),
                         step,
-                        5,
-                        0,
-                        50,
+                        SUBTITLE_LIFT_STEPS,
                         100 - d.subtitle_position.min(100),
                     )
                 },

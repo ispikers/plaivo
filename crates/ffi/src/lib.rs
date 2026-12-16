@@ -6,9 +6,10 @@ use plaivo_core::plex::{
 };
 use plaivo_core::prefs::{self, LANGUAGES, LanguagePrefs, LanguageRule, SubtitleMode, TrackInfo};
 use plaivo_core::settings::{
-    AUTO_SKIP_NOTICE, BLUR_PARAM, CardPrefs, DENSITY_LABELS, EpisodePoster, GridSpacing, HomeClock,
-    PlaybackRule, SUBTITLE_COLORS, Scale, Settings, SkipMode, Theme, ViewMode, library_key,
-    rank_in,
+    AUTO_SKIP_NOTICE, BLUR_PARAM, COUNTDOWN_STEPS, CardPrefs, DENSITY_LABELS, EpisodePoster,
+    GridSpacing, HomeClock, PlaybackRule, SEEK_LARGE_STEPS, SEEK_SMALL_STEPS, SKIP_DELAY_MAX,
+    SUBTITLE_BACKGROUND_STEPS, SUBTITLE_COLORS, SUBTITLE_LIFT_STEPS, SUBTITLE_SIZE_STEPS, Scale,
+    Settings, SkipMode, Steps, Theme, ViewMode, library_key, rank_in,
 };
 use plaivo_core::trackers::{
     self, Media, PlayState, Poll, Service, SignInFailure, Status, Trackers,
@@ -167,6 +168,24 @@ pub enum SkipMode {
     Off,
     Button,
     Auto,
+}
+
+#[uniffi::remote(Record)]
+pub struct Steps {
+    pub min: u32,
+    pub max: u32,
+    pub by: u32,
+}
+
+#[derive(uniffi::Record)]
+pub struct SettingSteps {
+    pub countdown: Steps,
+    pub seek_small: Steps,
+    pub seek_large: Steps,
+    pub skip_delay_max: i32,
+    pub subtitle_size: Steps,
+    pub subtitle_background: Steps,
+    pub subtitle_lift: Steps,
 }
 
 #[uniffi::remote(Record)]
@@ -2231,6 +2250,19 @@ pub fn next_scale(scale: Scale) -> Scale {
 #[uniffi::export]
 pub fn density_labels() -> Vec<String> {
     DENSITY_LABELS.iter().map(|&l| l.into()).collect()
+}
+
+#[uniffi::export]
+pub fn setting_steps() -> SettingSteps {
+    SettingSteps {
+        countdown: COUNTDOWN_STEPS,
+        seek_small: SEEK_SMALL_STEPS,
+        seek_large: SEEK_LARGE_STEPS,
+        skip_delay_max: SKIP_DELAY_MAX,
+        subtitle_size: SUBTITLE_SIZE_STEPS,
+        subtitle_background: SUBTITLE_BACKGROUND_STEPS,
+        subtitle_lift: SUBTITLE_LIFT_STEPS,
+    }
 }
 
 #[uniffi::export]

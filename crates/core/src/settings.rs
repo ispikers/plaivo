@@ -8,6 +8,36 @@ use std::path::PathBuf;
 const RECENT_SEARCHES: usize = 8;
 const RECENT_ROOMS: usize = 5;
 pub const COUNTDOWN_MAX: u32 = 30;
+pub const COUNTDOWN_STEPS: Steps = Steps {
+    min: 0,
+    max: COUNTDOWN_MAX,
+    by: 1,
+};
+pub const SEEK_SMALL_STEPS: Steps = Steps {
+    min: 5,
+    max: 60,
+    by: 5,
+};
+pub const SEEK_LARGE_STEPS: Steps = Steps {
+    min: 10,
+    max: 600,
+    by: 10,
+};
+pub const SUBTITLE_SIZE_STEPS: Steps = Steps {
+    min: 50,
+    max: 200,
+    by: 10,
+};
+pub const SUBTITLE_BACKGROUND_STEPS: Steps = Steps {
+    min: 0,
+    max: 100,
+    by: 25,
+};
+pub const SUBTITLE_LIFT_STEPS: Steps = Steps {
+    min: 0,
+    max: 50,
+    by: 5,
+};
 pub const DENSITY_MAX: u32 = 5;
 pub const DENSITY_LABELS: [&str; DENSITY_MAX as usize] =
     ["Smallest", "Small", "Medium", "Large", "Largest"];
@@ -19,6 +49,13 @@ pub const SUBTITLE_COLORS: [(&str, &str); 4] = [
     ("00FFFF", "Cyan"),
     ("00FF00", "Green"),
 ];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Steps {
+    pub min: u32,
+    pub max: u32,
+    pub by: u32,
+}
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]

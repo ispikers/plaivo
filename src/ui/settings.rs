@@ -1,8 +1,8 @@
 use crate::app::{Category, Choice, Nav, Plaivo};
 use crate::player::TrackKind;
 use crate::settings::{
-    COUNTDOWN_MAX, DENSITY_MAX, EpisodePoster, GridSpacing, HomeClock, SKIP_DELAY_MAX, Settings,
-    SkipMode, ViewMode,
+    COUNTDOWN_STEPS, DENSITY_MAX, EpisodePoster, GridSpacing, HomeClock, SEEK_LARGE_STEPS,
+    SEEK_SMALL_STEPS, SKIP_DELAY_MAX, Settings, SkipMode, Steps, ViewMode,
 };
 use crate::ui::item_menu::Pick;
 use crate::ui::licenses::LICENSES;
@@ -38,14 +38,14 @@ const CATEGORIES: [Category; 8] = [
     Category::About,
 ];
 
-pub fn nudge(value: u32, step: Step, by: u32, lo: u32, hi: u32, default: u32) -> u32 {
-    let by = i64::from(by);
+pub fn nudge(value: u32, step: Step, steps: Steps, default: u32) -> u32 {
+    let by = i64::from(steps.by);
     let delta = match step {
         Step::Reset => return default,
         Step::Down => -by,
         Step::Up => by,
     };
-    (i64::from(value) + delta).clamp(i64::from(lo), i64::from(hi)) as u32
+    (i64::from(value) + delta).clamp(i64::from(steps.min), i64::from(steps.max)) as u32
 }
 
 impl Plaivo {
@@ -167,8 +167,8 @@ impl Plaivo {
                         large: bool,
                         cx: &mut Context<Self>| {
             let nudged = move |v: u32, step: Step| match large {
-                true => nudge(v, step, 10, 10, 600, d.seek_large),
-                false => nudge(v, step, 5, 5, 60, d.seek_small),
+                true => nudge(v, step, SEEK_LARGE_STEPS, d.seek_large),
+                false => nudge(v, step, SEEK_SMALL_STEPS, d.seek_small),
             };
             row(id, None, title, detail).child(stepper(
                 id,
@@ -236,16 +236,14 @@ impl Plaivo {
                         "countdown",
                         format!("{} s", s.autoplay_countdown),
                         (
-                            s.autoplay_countdown > 0,
-                            s.autoplay_countdown < COUNTDOWN_MAX,
+                            s.autoplay_countdown > COUNTDOWN_STEPS.min,
+                            s.autoplay_countdown < COUNTDOWN_STEPS.max,
                         ),
                         cx.listener(|this, step: &Step, _, cx| {
                             this.settings.autoplay_countdown = nudge(
                                 this.settings.autoplay_countdown,
                                 *step,
-                                1,
-                                0,
-                                COUNTDOWN_MAX,
+                                COUNTDOWN_STEPS,
                                 Settings::default().autoplay_countdown,
                             );
                             this.save_settings_soon(cx);
@@ -1094,10 +1092,10 @@ mod tests {
 
     #[test]
     fn steppers_clamp_and_reset() {
-        assert_eq!(nudge(10, Step::Up, 5, 5, 60, 10), 15);
-        assert_eq!(nudge(60, Step::Up, 5, 5, 60, 10), 60);
-        assert_eq!(nudge(5, Step::Down, 5, 5, 60, 10), 5);
-        assert_eq!(nudge(0, Step::Down, 1, 0, 30, 5), 0);
-        assert_eq!(nudge(25, Step::Reset, 5, 5, 60, 10), 10);
+        assert_eq!(nudge(10, Step::Up, SEEK_SMALL_STEPS, 10), 15);
+        assert_eq!(nudge(60, Step::Up, SEEK_SMALL_STEPS, 10), 60);
+        assert_eq!(nudge(5, Step::Down, SEEK_SMALL_STEPS, 10), 5);
+        assert_eq!(nudge(0, Step::Down, COUNTDOWN_STEPS, 5), 0);
+        assert_eq!(nudge(25, Step::Reset, SEEK_SMALL_STEPS, 10), 10);
     }
 }

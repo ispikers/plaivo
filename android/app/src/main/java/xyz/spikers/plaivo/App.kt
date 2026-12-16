@@ -40,6 +40,7 @@ fun editSettings(change: (Settings) -> Settings): Settings =
         pendingSettings = next
         Palette.theme = next.theme
         background.launch(settingsWriter) {
+            if (synchronized(settingsLock) { pendingSettings !== next }) return@launch
             core.setSettings(next)
             synchronized(settingsLock) { if (pendingSettings === next) pendingSettings = null }
         }
