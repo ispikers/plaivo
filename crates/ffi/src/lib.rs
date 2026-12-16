@@ -2253,6 +2253,11 @@ pub fn density_labels() -> Vec<String> {
 }
 
 #[uniffi::export]
+pub fn default_settings() -> Settings {
+    Settings::default()
+}
+
+#[uniffi::export]
 pub fn setting_steps() -> SettingSteps {
     SettingSteps {
         countdown: COUNTDOWN_STEPS,

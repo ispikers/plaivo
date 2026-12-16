@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -87,6 +88,7 @@ import uniffi.plaivo_ffi.Steps
 import uniffi.plaivo_ffi.SubtitleMode
 import uniffi.plaivo_ffi.Theme as CoreTheme
 import uniffi.plaivo_ffi.ViewMode
+import uniffi.plaivo_ffi.defaultSettings
 import uniffi.plaivo_ffi.densityLabels
 import uniffi.plaivo_ffi.episodePosterLabel
 import uniffi.plaivo_ffi.gridSpacingLabel
@@ -197,6 +199,7 @@ private enum class Category(val title: String, val glyph: Glyph, val parent: Cat
 }
 
 private val STEPS = settingSteps()
+private val DEFAULTS = defaultSettings()
 private val SUBTITLE_OUTLINES = listOf(0u, 3u)
 private val SUBTITLE_COLORS = subtitleColors()
 private val accountWrites = Mutex()
@@ -756,14 +759,16 @@ fun SettingsScreen(
                         onClick = { picker = Picker.Theme },
                     )
                     SectionTitle("Library & cards")
-                    StepperRow(
+                    ChoiceRow(
                         "View mode",
                         "How libraries are shown",
+                        ViewMode.entries,
                         settings.viewMode.label,
+                        DEFAULTS.viewMode,
                         Glyph.Sort,
                         WIDE_VALUE,
-                    ) { by ->
-                        onEdit { it.copy(viewMode = ViewMode.entries.after(it.viewMode, by)) }
+                    ) { next ->
+                        onEdit { it.copy(viewMode = next(it.viewMode)) }
                     }
                     RangeRow(
                         "Library density",
@@ -771,28 +776,33 @@ fun SettingsScreen(
                         settings.density,
                         densityLabel(settings.density),
                         DENSITY_STEPS,
+                        DEFAULTS.density,
                         Glyph.Movie,
                         WIDE_VALUE,
                     ) { next ->
                         onEdit { it.copy(density = next(it.density)) }
                     }
-                    StepperRow(
+                    ChoiceRow(
                         "Grid spacing",
                         "Space between posters",
+                        GridSpacing.entries,
                         settings.gridSpacing.label,
+                        DEFAULTS.gridSpacing,
                         Glyph.ScaleFit,
                         WIDE_VALUE,
-                    ) { by ->
-                        onEdit { it.copy(gridSpacing = GridSpacing.entries.after(it.gridSpacing, by)) }
+                    ) { next ->
+                        onEdit { it.copy(gridSpacing = next(it.gridSpacing)) }
                     }
-                    StepperRow(
+                    ChoiceRow(
                         "Episode poster style",
                         "Art used for episode cards",
+                        EpisodePoster.entries,
                         settings.episodePoster.label,
+                        DEFAULTS.episodePoster,
                         Glyph.Tv,
                         WIDE_VALUE,
-                    ) { by ->
-                        onEdit { it.copy(episodePoster = EpisodePoster.entries.after(it.episodePoster, by)) }
+                    ) { next ->
+                        onEdit { it.copy(episodePoster = next(it.episodePoster)) }
                     }
                     SettingsRow(
                         null,
@@ -867,29 +877,44 @@ fun SettingsScreen(
                             settings.autoplayCountdown,
                             "${settings.autoplayCountdown} s",
                             STEPS.countdown,
+                            DEFAULTS.autoplayCountdown,
                         ) { next ->
                             onEdit { it.copy(autoplayCountdown = next(it.autoplayCountdown)) }
                         }
                     }
                     SectionTitle("Skip markers")
-                    StepperRow("Intro", "Opening titles and recaps", settings.skipIntro.label) { by ->
-                        onEdit { it.copy(skipIntro = SkipMode.entries.after(it.skipIntro, by)) }
+                    ChoiceRow(
+                        "Intro",
+                        "Opening titles and recaps",
+                        SkipMode.entries,
+                        settings.skipIntro.label,
+                        DEFAULTS.skipIntro,
+                    ) { next ->
+                        onEdit { it.copy(skipIntro = next(it.skipIntro)) }
                     }
                     if (settings.skipIntro == SkipMode.AUTO) {
                         DelayRow(
                             "Seconds after the intro starts to skip it; negative skips earlier",
                             settings.skipIntroDelay,
+                            DEFAULTS.skipIntroDelay,
                         ) { next ->
                             onEdit { it.copy(skipIntroDelay = next(it.skipIntroDelay)) }
                         }
                     }
-                    StepperRow("Credits", "End credits", settings.skipCredits.label) { by ->
-                        onEdit { it.copy(skipCredits = SkipMode.entries.after(it.skipCredits, by)) }
+                    ChoiceRow(
+                        "Credits",
+                        "End credits",
+                        SkipMode.entries,
+                        settings.skipCredits.label,
+                        DEFAULTS.skipCredits,
+                    ) { next ->
+                        onEdit { it.copy(skipCredits = next(it.skipCredits)) }
                     }
                     if (settings.skipCredits == SkipMode.AUTO) {
                         DelayRow(
                             "Seconds after the credits start to skip them; negative skips earlier",
                             settings.skipCreditsDelay,
+                            DEFAULTS.skipCreditsDelay,
                         ) { next ->
                             onEdit { it.copy(skipCreditsDelay = next(it.skipCreditsDelay)) }
                         }
@@ -901,6 +926,7 @@ fun SettingsScreen(
                         settings.seekSmall,
                         "${settings.seekSmall} s",
                         STEPS.seekSmall,
+                        DEFAULTS.seekSmall,
                     ) { next ->
                         onEdit { it.copy(seekSmall = next(it.seekSmall)) }
                     }
@@ -910,6 +936,7 @@ fun SettingsScreen(
                         settings.seekLarge,
                         "${settings.seekLarge} s",
                         STEPS.seekLarge,
+                        DEFAULTS.seekLarge,
                     ) { next ->
                         onEdit { it.copy(seekLarge = next(it.seekLarge)) }
                     }
@@ -1024,25 +1051,28 @@ fun SettingsScreen(
                         settings.subtitleSize,
                         "${settings.subtitleSize}%",
                         STEPS.subtitleSize,
+                        DEFAULTS.subtitleSize,
                     ) { next ->
                         onEdit { it.copy(subtitleSize = next(it.subtitleSize)) }
                     }
-                    StepperRow(
+                    ChoiceRow(
                         "Colour",
                         "Text colour",
+                        SUBTITLE_COLORS.map { it.hex },
                         SUBTITLE_COLORS.firstOrNull { it.hex.equals(settings.subtitleColor, ignoreCase = true) }?.name
                             ?: settings.subtitleColor,
-                    ) { by ->
-                        onEdit {
-                            it.copy(
-                                subtitleColor =
-                                    SUBTITLE_COLORS.map { c -> c.hex }.after(it.subtitleColor.uppercase(), by)
-                            )
-                        }
+                        DEFAULTS.subtitleColor,
+                    ) { next ->
+                        onEdit { it.copy(subtitleColor = next(it.subtitleColor.uppercase())) }
                     }
-                    StepperRow("Outline", "Black outline around the text", offOr(settings.subtitleOutline, "On")) { by
-                        ->
-                        onEdit { it.copy(subtitleOutline = SUBTITLE_OUTLINES.after(it.subtitleOutline, by)) }
+                    ChoiceRow(
+                        "Outline",
+                        "Black outline around the text",
+                        SUBTITLE_OUTLINES,
+                        offOr(settings.subtitleOutline, "On"),
+                        DEFAULTS.subtitleOutline,
+                    ) { next ->
+                        onEdit { it.copy(subtitleOutline = next(it.subtitleOutline)) }
                     }
                     RangeRow(
                         "Background",
@@ -1050,6 +1080,7 @@ fun SettingsScreen(
                         settings.subtitleBackground,
                         offOr(settings.subtitleBackground, "${settings.subtitleBackground}%"),
                         STEPS.subtitleBackground,
+                        DEFAULTS.subtitleBackground,
                     ) { next ->
                         onEdit { it.copy(subtitleBackground = next(it.subtitleBackground)) }
                     }
@@ -1060,6 +1091,7 @@ fun SettingsScreen(
                         lift,
                         if (lift == 0u) "Bottom" else "$lift% up",
                         STEPS.subtitleLift,
+                        DEFAULTS.subtitleLift,
                     ) { next ->
                         onEdit { it.copy(subtitlePosition = 100u - next(it.subtitleLift)) }
                     }
@@ -1318,6 +1350,7 @@ private fun StepperRow(
     valueWidth: Dp = 52.dp,
     canLower: Boolean = true,
     canRaise: Boolean = true,
+    onReset: () -> Unit,
     onStep: (Int) -> Unit,
 ) {
     val touch = LocalTouch.current
@@ -1335,12 +1368,13 @@ private fun StepperRow(
                 if (e.type == KeyEventType.KeyDown) step(by)
                 true
             }
-    SettingsRow(glyph, title, detail, keys, onClick = { step(1) }) {
+    SettingsRow(glyph, title, detail, keys, onClick = { if (!touch) onReset() }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             StepArrow(Glyph.ChevronLeft, canLower) { step(-1) }
             Text(
                 value,
-                Modifier.widthIn(min = valueWidth),
+                Modifier.widthIn(min = valueWidth)
+                    .then(if (touch) Modifier.clickable(onClickLabel = "Reset", onClick = onReset) else Modifier),
                 fontSize = 14.sp,
                 color = Palette.muted,
                 textAlign = TextAlign.Center,
@@ -1363,19 +1397,44 @@ private fun RangeRow(
     value: UInt,
     label: String,
     steps: Steps,
+    default: UInt,
     glyph: Glyph? = null,
     valueWidth: Dp = 52.dp,
     onChange: ((UInt) -> UInt) -> Unit,
 ) {
-    StepperRow(title, detail, label, glyph, valueWidth, value > steps.min, value < steps.max) { by ->
+    val reset = { onChange { default } }
+    StepperRow(title, detail, label, glyph, valueWidth, value > steps.min, value < steps.max, reset) { by ->
         onChange { steps.nudge(it, by) }
     }
 }
 
 @Composable
-private fun DelayRow(detail: String, seconds: Int, onChange: ((Int) -> Int) -> Unit) {
+private fun <T> ChoiceRow(
+    title: String,
+    detail: String,
+    options: List<T>,
+    label: String,
+    default: T,
+    glyph: Glyph? = null,
+    valueWidth: Dp = 52.dp,
+    onChange: ((T) -> T) -> Unit,
+) {
+    StepperRow(title, detail, label, glyph, valueWidth, onReset = { onChange { default } }) { by ->
+        onChange { options.after(it, by) }
+    }
+}
+
+@Composable
+private fun DelayRow(detail: String, seconds: Int, default: Int, onChange: ((Int) -> Int) -> Unit) {
     val max = STEPS.skipDelayMax
-    StepperRow("Delay", detail, "%+d s".format(seconds), canLower = seconds > -max, canRaise = seconds < max) { by ->
+    StepperRow(
+        "Delay",
+        detail,
+        "%+d s".format(seconds),
+        canLower = seconds > -max,
+        canRaise = seconds < max,
+        onReset = { onChange { default } },
+    ) { by ->
         onChange { (it + by).coerceIn(-max, max) }
     }
 }
