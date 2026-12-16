@@ -403,6 +403,7 @@ internal fun Rails(
                                 modifier = Modifier.alignByBaseline(),
                             )
                     }
+                    val tracked = keepFocus(row.cards.map { "${it.server}/${it.key}" })
                     CompositionLocalProvider(LocalBringIntoViewSpec provides centerFocused) {
                         LazyRow(
                             modifier = Modifier.fillMaxWidth().focusRestorer(),
@@ -413,7 +414,9 @@ internal fun Rails(
                                 MediaTile(
                                     card,
                                     row.wide,
-                                    modifier = if (index == 0 && i == 0) Modifier.focusRequester(first) else Modifier,
+                                    modifier =
+                                        (if (index == 0 && i == 0) Modifier.focusRequester(first) else Modifier)
+                                            .tracked("${card.server}/${card.key}", i),
                                     dim = !isActive,
                                     onFocus = { onFocus(card) },
                                 ) {

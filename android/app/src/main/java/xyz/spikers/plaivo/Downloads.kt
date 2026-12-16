@@ -27,19 +27,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -117,21 +112,8 @@ fun DownloadsScreen(play: (MediaCard) -> Unit) {
     val free by produceState<ULong?>(null, done) { value = io { freeSpace(DownloadQueue.root) } }
     val servers = remember { core.servers().map { it.id }.toSet() }
     val keys = queue.map { "q/${it.server}/${it.key}" } + library.map { "${it.server}/${it.key}" }
-    val latestKeys by rememberUpdatedState(keys)
-    val requesters = remember { mutableMapOf<String, FocusRequester>() }
     val header = remember { FocusRequester() }
-    var focused by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    LaunchedEffect(keys) {
-        requesters.keys.retainAll(keys.toSet())
-        val (_, index) = focused?.takeIf { it.first !in keys } ?: return@LaunchedEffect
-        focused = null
-        val next = keys.getOrNull(index.coerceAtMost(keys.lastIndex))?.let { requesters[it] }
-        if (next == null || runCatching { next.requestFocus() }.isFailure) runCatching { header.requestFocus() }
-    }
-    fun Modifier.tracked(key: String, index: Int) =
-        focusRequester(requesters.getOrPut(key) { FocusRequester() }).onFocusChanged {
-            if (it.hasFocus) focused = key to index else if (focused?.first == key && key in latestKeys) focused = null
-        }
+    val tracked = keepFocus(keys, header)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val gap = LocalAppearance.current.gap
         val scale = LocalCardScale.current

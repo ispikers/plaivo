@@ -238,7 +238,8 @@ fun WatchTogetherScreen() {
     val connection = s?.connection ?: WatchConnection.IDLE
     val anchor = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
-    val layout = listOf(connection, s?.host, s?.media, s?.peers?.map { it.peerId })
+    val layout =
+        listOf(connection, s?.host, s?.media, s?.adjustable, Watch.item, Watch.mismatch, s?.peers?.map { it.peerId })
     val hadFocus = remember(layout) { focused }
     LaunchedEffect(layout) {
         if (!hadFocus) return@LaunchedEffect
@@ -311,10 +312,14 @@ fun WatchTogetherScreen() {
                                 (label, ms) ->
                                 ActionButton(label, { core.watchSetOffset(s.offsetMs + ms) })
                             }
-                            s.mismatchMs
-                                ?.takeIf { it != s.offsetMs }
-                                ?.let { ActionButton("Use ${seconds(it)}", { core.watchSetOffset(it) }) }
-                            if (s.offsetMs != 0L) ActionButton("Reset", { core.watchSetOffset(0) })
+                            s.mismatchMs?.let {
+                                ActionButton(
+                                    "Use ${seconds(it)}",
+                                    { core.watchSetOffset(it) },
+                                    enabled = it != s.offsetMs,
+                                )
+                            }
+                            ActionButton("Reset", { core.watchSetOffset(0) }, enabled = s.offsetMs != 0L)
                         }
                     }
                 }
