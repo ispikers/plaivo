@@ -41,7 +41,9 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
+import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
+import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -144,6 +146,8 @@ class PlayerActivity : ComponentActivity() {
     var advancing = false
         private set
 
+    private lateinit var sessionPlayer: SessionPlayer
+    private var session: MediaSession? = null
     private var upNextAnchor: ULong? = null
     val autoSkipped = mutableStateListOf<Int>()
 
@@ -199,6 +203,7 @@ class PlayerActivity : ComponentActivity() {
                 .setAudioAttributes(AudioAttributes.DEFAULT, true)
                 .setHandleAudioBecomingNoisy(true)
                 .build()
+        sessionPlayer = SessionPlayer(this)
         Watch.player = this
         exo.addListener(
             object : Player.Listener {
@@ -366,6 +371,7 @@ class PlayerActivity : ComponentActivity() {
                     queue = io { runCatching { core.queue(p.server, show) } }.getOrDefault(emptyList())
                     queueShow = show
                 }
+                sessionPlayer.queueChanged()
             }
     }
 
@@ -475,6 +481,10 @@ class PlayerActivity : ComponentActivity() {
     fun neighbor(step: Int): MediaCard? {
         val i = queue.indexOfFirst { it.key == playback?.key }
         return if (i < 0) null else queue.getOrNull(i + step)
+    }
+
+    fun playNeighbor(step: Int) {
+        neighbor(step)?.let { play(it.server, it.key) }
     }
 
     fun playNext() {
@@ -725,6 +735,11 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        session =
+            MediaSession.Builder(this, sessionPlayer)
+                .setId(UUID.randomUUID().toString())
+                .setPeriodicPositionUpdateEnabled(false)
+                .build()
         val b = Watch.item ?: return
         val p = playback ?: return
         if (p.server != b.server || p.key != b.key) watch(b)
@@ -732,6 +747,8 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        session?.release()
+        session = null
         feedWatch()
         exo.pause()
     }

@@ -308,11 +308,11 @@ fun PlayerScreen(player: PlayerActivity) {
                         return@onPreviewKeyEvent true
                     }
                     Key.MediaNext -> {
-                        player.neighbor(1)?.let { player.play(it.server, it.key) }
+                        player.playNeighbor(1)
                         return@onPreviewKeyEvent true
                     }
                     Key.MediaPrevious -> {
-                        player.neighbor(-1)?.let { player.play(it.server, it.key) }
+                        player.playNeighbor(-1)
                         return@onPreviewKeyEvent true
                     }
                 }
