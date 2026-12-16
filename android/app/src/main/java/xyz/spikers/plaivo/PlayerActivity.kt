@@ -25,6 +25,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -91,6 +92,11 @@ private const val UP_NEXT_LEAD_MS = 30_000L
 private const val WATCH_FEED_MS = 500L
 private const val WATCH_SEEK_MS = 2000L
 private const val SUBTITLE_TAG = "plaivo-sub-"
+private val INTERRUPTIONS =
+    setOf(
+        Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS,
+        Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY,
+    )
 private val reports = Dispatchers.IO.limitedParallelism(1)
 
 val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
@@ -158,6 +164,8 @@ class PlayerActivity : ComponentActivity() {
     private var requestedTracks: TrackRequest? = null
     private var firstFrame = false
     private var watchAttached = false
+    private var wasPlaying = false
+    private var interrupted = false
     private var watchFedAt = 0L
     private var watchSeek: Pair<Long, Long>? = null
 
@@ -186,12 +194,21 @@ class PlayerActivity : ComponentActivity() {
                 // the emulator's host-backed decoders fail mid-stream; its software ones work
                 MediaCodecUtil.getDecoderInfos(mime, secure, tunneling).filterNot { it.name.startsWith("c2.goldfish.") }
             }
-        exo = ExoPlayer.Builder(this, renderers).build()
+        exo =
+            ExoPlayer.Builder(this, renderers)
+                .setAudioAttributes(AudioAttributes.DEFAULT, true)
+                .setHandleAudioBecomingNoisy(true)
+                .build()
         Watch.player = this
         exo.addListener(
             object : Player.Listener {
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                     report(if (playWhenReady) PlayState.PLAYING else PlayState.PAUSED)
+                    val stopped = wasPlaying && !playWhenReady
+                    wasPlaying = playWhenReady
+                    if (playWhenReady) interrupted = false
+                    if (!stopped || reason !in INTERRUPTIONS || !watching()) return
+                    if (Watch.state?.canControl == true) core.watchPause() else interrupted = true
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -531,7 +548,8 @@ class PlayerActivity : ComponentActivity() {
 
     private fun watchEpoch(): Long? {
         val p = playback ?: return null
-        if (!started()) return null
+        if (!started() || interrupted) return null
+        if (exo.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) return null
         return Watch.epochFor(p.server, p.key)
     }
 

@@ -41,6 +41,7 @@ pub struct WatchState {
     pub display_code: String,
     pub epoch: i64,
     pub host: bool,
+    pub can_control: bool,
     pub everyone_controls: bool,
     pub locked: bool,
     pub media: Option<String>,
@@ -362,6 +363,7 @@ fn view(s: &PartyState) -> WatchState {
         display_code: room.and_then(|r| format_code(&r.code)).unwrap_or_default(),
         epoch: room.map_or(0, |r| r.epoch),
         host: s.is_host(),
+        can_control: s.can_control(),
         everyone_controls: room.is_some_and(|r| r.control == Control::Everyone),
         locked: room.is_some_and(|r| r.locked),
         media: s.media.as_ref().map(Media::display_title),
@@ -446,6 +448,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("Ann", true, true), ("Bob", false, false)]
         );
+        assert!(v.can_control);
+        let guest = PartyState {
+            peer_id: Some("p2".into()),
+            ..s.clone()
+        };
+        assert!(!view(&guest).can_control);
         assert_eq!(
             Event::Action {
                 kind: "pause".into(),
