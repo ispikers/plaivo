@@ -207,6 +207,7 @@ class PlayerActivity : ComponentActivity() {
         ass.init(exo)
         sessionPlayer = SessionPlayer(this)
         Watch.player = this
+        SleepTimer.playerOpened()
         exo.addListener(
             object : Player.Listener {
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -243,7 +244,9 @@ class PlayerActivity : ComponentActivity() {
 
                 override fun onPlaybackStateChanged(state: Int) {
                     feedWatch(force = true)
-                    if (state != Player.STATE_ENDED || advancing || watching()) return
+                    if (state != Player.STATE_ENDED || advancing) return
+                    if (SleepTimer.mode == Sleep.EpisodeEnd) return sleep()
+                    if (watching()) return
                     val next = neighbor(1)?.takeIf { prefs.autoplayNext && !upNextCancelled }
                     if (next != null) playNext() else finish()
                 }
@@ -499,9 +502,18 @@ class PlayerActivity : ComponentActivity() {
         upNextCancelled = true
     }
 
+    fun canStopAfterEpisode() = !Watch.inRoom && prefs.autoplayNext && neighbor(1) != null
+
+    fun sleep() {
+        SleepTimer.mode = null
+        if (Watch.inRoom) core.watchLeave()
+        finish()
+    }
+
     fun upNextIn(positionMs: Long, durationMs: Long): Double? {
         val p = playback ?: return null
         if (watching() || upNextCancelled || advancing || durationMs <= 0) return null
+        if (SleepTimer.mode == Sleep.EpisodeEnd) return null
         val credits = p.markers.firstOrNull { it.kind == MarkerKind.CREDITS }?.startMs
         if (positionMs < minOf(credits?.toLong() ?: durationMs, durationMs - UP_NEXT_LEAD_MS)) {
             upNextAnchor = null

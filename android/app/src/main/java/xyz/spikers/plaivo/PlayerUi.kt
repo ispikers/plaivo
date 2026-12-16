@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
@@ -105,12 +104,14 @@ import uniffi.plaivo_ffi.WatchConnection
 private const val CONTROLS_FOR_MS = 3000L
 private const val HOLD_EVERY = 5
 private const val HINT_MS = 1200L
+private const val SLEEP_WARNING_S = 30
 const val MINUTE_MS = 60_000L
 
 private enum class Panel(val title: String, val parent: Panel? = null) {
     Settings("Playback settings"),
     Quality("Quality", Settings),
     Speed("Playback Speed", Settings),
+    Sleep("Sleep Timer", Settings),
     Info("File Info", Settings),
     Tracks("Audio & subtitles"),
     Queue("Queue"),
@@ -142,6 +143,7 @@ fun PlayerScreen(player: PlayerActivity) {
     var swallow by remember { mutableStateOf<Key?>(null) }
     var hint by remember { mutableStateOf<Pair<Glyph, String>?>(null) }
     var upNext by remember { mutableStateOf<Double?>(null) }
+    var sleepIn by remember { mutableStateOf<Int?>(null) }
     var scrub by remember { mutableStateOf<Float?>(null) }
     var cue by remember { mutableLongStateOf(0L) }
     val touch = LocalTouch.current
@@ -159,6 +161,12 @@ fun PlayerScreen(player: PlayerActivity) {
             duration = exo.duration.takeIf { it > 0 } ?: (player.playback?.durationMs?.toLong() ?: 0L)
             paused = !exo.playWhenReady
             player.feedWatch()
+            val sleepLeft = SleepTimer.leftMs()
+            if (sleepLeft != null && sleepLeft <= 0) {
+                if (!paused) return@LaunchedEffect player.sleep()
+                SleepTimer.mode = null
+            }
+            sleepIn = sleepLeft?.let { ceil(it / 1000.0).toInt() }?.takeIf { !paused && it in 1..SLEEP_WARNING_S }
             if (!paused) {
                 player.autoSkip(position)?.let { hint = Glyph.FastForward to it }
                 upNext = player.upNextIn(position, duration)
@@ -193,7 +201,7 @@ fun PlayerScreen(player: PlayerActivity) {
                                 position < m.endMs.toLong() - 1000
                     Triple(i, m, pending).takeIf { shown }
                 }
-                ?.takeIf { upNext == null }
+                ?.takeIf { upNext == null && sleepIn == null }
         }
     }
     val skip = skipState.value?.second
@@ -230,6 +238,13 @@ fun PlayerScreen(player: PlayerActivity) {
         }
     }
     LaunchedEffect(controls, p?.key) { scrub = null }
+    val sleepWarning = sleepIn != null
+    LaunchedEffect(sleepWarning) {
+        if (sleepWarning && panel != null) {
+            panel = null
+            target = Target.Play
+        }
+    }
     LaunchedEffect(cue) {
         if (cue != 0L) {
             delay(HINT_MS)
@@ -247,6 +262,7 @@ fun PlayerScreen(player: PlayerActivity) {
                 panel = open.parent
                 if (open.parent == null) target = Target.Play
             }
+            sleepIn != null && !controls -> SleepTimer.restart()
             upNext != null && !controls -> player.cancelUpNext()
             skipPending && !controls -> skipCancel()
             controls && !paused -> {
@@ -320,6 +336,7 @@ fun PlayerScreen(player: PlayerActivity) {
                     Key.Enter,
                     Key.NumPadEnter ->
                         when {
+                            sleepIn != null -> SleepTimer.restart()
                             upNext != null -> player.playNext()
                             skip != null -> skipNow()
                             else -> show(Target.Play)
@@ -555,16 +572,27 @@ fun PlayerScreen(player: PlayerActivity) {
                                 Control(Glyph.SkipNext, "Next episode", enabled = next != null, onClick = playNext)
                         }
                         Control(Glyph.Stop, "Stop") { player.finish() }
-                        if (duration > 0) {
-                            val ends = System.currentTimeMillis() + ((duration - position) / player.speed).toLong()
-                            Text(
-                                "Ends at ${timeFormat.format(Date(ends))}",
-                                fontSize = 13.sp,
-                                color = white.copy(alpha = 0.7f),
-                                modifier = Modifier.padding(start = 12.dp),
-                            )
-                        }
-                        Spacer(Modifier.weight(1f))
+                        val ends = System.currentTimeMillis() + ((duration - position) / player.speed).toLong()
+                        val sleeps =
+                            remember(SleepTimer.mode) {
+                                when (SleepTimer.mode) {
+                                    is Sleep.After -> {
+                                        val at = System.currentTimeMillis() + (SleepTimer.leftMs() ?: 0)
+                                        "Sleeps at ${timeFormat.format(Date(at))}"
+                                    }
+                                    Sleep.EpisodeEnd -> "Sleeps after this episode"
+                                    null -> null
+                                }
+                            }
+                        Text(
+                            listOfNotNull("Ends at ${timeFormat.format(Date(ends))}".takeIf { duration > 0 }, sleeps)
+                                .joinToString(" · "),
+                            fontSize = 13.sp,
+                            color = white.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(start = 12.dp),
+                        )
                         Control(
                             Glyph.Tune,
                             Panel.Settings.title,
@@ -661,7 +689,23 @@ fun PlayerScreen(player: PlayerActivity) {
 
         val next = player.neighbor(1)
         val left = upNext
-        if (left != null && next != null && panel == null) {
+        val sleepLeft = sleepIn
+        if (sleepLeft != null && panel == null) {
+            Countdown(
+                null,
+                if (room != null) "Leaving the party in ${sleepLeft}s" else "Sleeping in ${sleepLeft}s",
+                "Still watching?",
+                "Continue",
+                Glyph.Check,
+                "OK or Back keeps watching",
+                controls,
+                SleepTimer::restart,
+                player::sleep,
+                corner,
+                cancel = "Stop now",
+                cancelGlyph = Glyph.Stop,
+            )
+        } else if (left != null && next != null && panel == null) {
             Countdown(
                 next.image,
                 "Up next in ${ceil(left).toInt().coerceAtLeast(0)}s",
@@ -766,6 +810,8 @@ private fun Countdown(
     onAction: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier,
+    cancel: String = "Cancel",
+    cancelGlyph: Glyph = Glyph.Close,
 ) {
     if (LocalTouch.current) {
         Row(
@@ -787,7 +833,7 @@ private fun Countdown(
                 )
             }
             TapIcon(glyph, action, onAction)
-            TapIcon(Glyph.Close, "Cancel", onCancel)
+            TapIcon(cancelGlyph, cancel, onCancel)
         }
         return
     }
@@ -823,7 +869,7 @@ private fun Countdown(
         if (controls) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PanelRow(glyph, action, "", Modifier.weight(1f), onClick = onAction)
-                PanelRow(Glyph.Close, "Cancel", "", Modifier.weight(1f), onClick = onCancel)
+                PanelRow(cancelGlyph, cancel, "", Modifier.weight(1f), onClick = onCancel)
             }
         }
     }
@@ -984,6 +1030,9 @@ private fun PanelView(panel: Panel, player: PlayerActivity, onOpen: (Panel?) -> 
                     onOpen(Panel.Quality)
                 }
                 PanelRow(Glyph.Speed, "Playback Speed", fmtSpeed(player.speed), chevron = true) { onOpen(Panel.Speed) }
+                PanelRow(Glyph.Schedule, "Sleep Timer", SleepTimer.mode?.label ?: "Off", chevron = true) {
+                    onOpen(Panel.Sleep)
+                }
                 PanelRow(Glyph.Info, "File Info", "", chevron = true) { onOpen(Panel.Info) }
             }
             Panel.Quality -> {
@@ -1031,6 +1080,29 @@ private fun PanelView(panel: Panel, player: PlayerActivity, onOpen: (Panel?) -> 
                         }
                     }
                 }
+            Panel.Sleep -> {
+                val mode = SleepTimer.mode
+                Column(if (touch) Modifier.verticalScroll(rememberScrollState()) else Modifier) {
+                    @Composable
+                    fun Option(label: String, selected: Boolean, pick: () -> Unit) =
+                        PanelRow(
+                            null,
+                            label,
+                            "",
+                            selected = selected,
+                            modifier = if (selected) Modifier.focusRequester(first) else Modifier,
+                        ) {
+                            pick()
+                            onOpen(Panel.Settings)
+                        }
+                    Option("Off", mode == null) { SleepTimer.mode = null }
+                    if (mode == Sleep.EpisodeEnd || player.canStopAfterEpisode())
+                        Option(Sleep.EpisodeEnd.label, mode == Sleep.EpisodeEnd) { SleepTimer.mode = Sleep.EpisodeEnd }
+                    SLEEP_MINUTES.forEach { m ->
+                        Option(fmtSleep(m), (mode as? Sleep.After)?.minutes == m) { SleepTimer.start(m) }
+                    }
+                }
+            }
             Panel.Info -> {
                 val rows = remember(player.tracksVersion, player.videoDecoder) { player.fileInfo() }
                 Column(
