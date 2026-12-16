@@ -108,9 +108,13 @@ fun CardMenu(card: MediaCard, onDismiss: () -> Unit, onChanged: () -> Unit, onDe
     val first = remember { FocusRequester() }
     val local = remember(card.server) { card.server != discoverId() }
     LaunchedEffect(card) {
-        io { runCatching { core.itemMenu(card.server, card.key) } }
-            .onSuccess { menu = it }
-            .onFailure { failed = it.message }
+        suspend fun load(cached: Boolean, watchlisted: Boolean = false) = io {
+            runCatching { core.itemMenu(card.server, card.key, cached, watchlisted) }
+        }
+        load(cached = true).onSuccess { menu = it }
+        load(cached = false).onSuccess { menu = it }.onFailure { failed = it.message }
+        if (io { core.onWatchlist(card.server, card.key) })
+            load(cached = true, watchlisted = true).onSuccess { menu = it }
     }
     fun player(key: String = card.key, extras: Intent.() -> Unit = {}) {
         context.startActivity(
@@ -315,7 +319,7 @@ fun CardMenu(card: MediaCard, onDismiss: () -> Unit, onChanged: () -> Unit, onDe
                 }
             }
         }
-        if (!touch) LaunchedEffect(page, menu) { runCatching { first.requestFocus() } }
+        if (!touch) LaunchedEffect(page, menu != null) { runCatching { first.requestFocus() } }
     }
 }
 

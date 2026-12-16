@@ -1601,24 +1601,23 @@ impl Plaivo {
         })
     }
 
-    pub fn item_menu(&self, server_id: String, key: String) -> R<ItemMenu> {
+    pub fn item_menu(
+        &self,
+        server_id: String,
+        key: String,
+        cached: bool,
+        watchlisted: bool,
+    ) -> R<ItemMenu> {
         let srv = self.server(&server_id)?;
-        let it = srv.metadata(&Ctx::new(self.client.clone(), Source::Network), &key)?;
-        let token = self.account.lock().unwrap().token.clone();
-        let watchlisted = match (&token, it.plex_guid()) {
-            (Some(t), Some(guid)) if matches!(it.kind, ItemKind::Movie | ItemKind::Show) => it
-                .known_watchlisted(&server_id)
-                .or_else(|| self.client.watchlisted(t, guid).ok()),
-            _ => None,
-        };
+        let it = srv.metadata(&self.ctx(cached), &key)?;
         let ctx = menu::Context {
             local: server_id != DISCOVER_ID,
             details: it.kind == ItemKind::Episode,
             season: false,
             can_rate: srv.can_rate(),
             can_download: self.downloads.get().is_some(),
-            signed_in: token.is_some(),
-            watchlisted,
+            signed_in: self.account.lock().unwrap().token.is_some(),
+            watchlisted: it.known_watchlisted(&server_id).or(Some(watchlisted)),
             continue_watching: srv.can_remove_next_up()
                 && self
                     .continuing
@@ -1641,6 +1640,22 @@ impl Plaivo {
                 })
                 .collect(),
             file_info: menu::file_info(&it),
+        })
+    }
+
+    pub fn on_watchlist(&self, server_id: String, key: String) -> bool {
+        let token = self.account.lock().unwrap().token.clone();
+        let item = self
+            .server(&server_id)
+            .ok()
+            .and_then(|srv| srv.metadata(&self.ctx(true), &key).ok())
+            .filter(|it| matches!(it.kind, ItemKind::Movie | ItemKind::Show));
+        let (Some(token), Some(it)) = (token, item) else {
+            return false;
+        };
+        it.known_watchlisted(&server_id).unwrap_or_else(|| {
+            it.plex_guid()
+                .is_some_and(|guid| self.client.watchlisted(&token, guid).unwrap_or(false))
         })
     }
 
