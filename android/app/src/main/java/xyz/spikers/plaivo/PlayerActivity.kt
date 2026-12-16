@@ -339,7 +339,7 @@ class PlayerActivity : ComponentActivity() {
                 firstFrame = false
                 exo.setMediaItem(mediaItem(p), startAt ?: p.startMs.toLong())
                 exo.prepare()
-                if (exo.playWhenReady) report(PlayState.PLAYING) else exo.playWhenReady = true
+                if (exo.playWhenReady) report(PlayState.PLAYING) else if (started()) exo.playWhenReady = true
                 Watch.loaded(p.server, p.key, p.durationMs.toLong())
                 val show = p.showKey
                 if (show == null) {
