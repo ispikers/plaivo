@@ -159,22 +159,8 @@ private fun ChoiceModal(
     content: @Composable ColumnScope.(FocusRequester) -> Unit,
 ) {
     val touch = LocalTouch.current
-    val shape = RoundedCornerShape(16.dp)
     val first = remember { FocusRequester() }
-    MenuFrame(false, onDismiss, onDismiss) {
-        Column(
-            if (touch) Modifier.verticalScroll(rememberScrollState()).padding(Dims.gutter, 0.dp, Dims.gutter, 16.dp)
-            else
-                Modifier.width(460.dp)
-                    .background(Palette.bg, shape)
-                    .border(1.dp, Palette.outline, shape)
-                    .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Palette.text, maxLines = 1)
-            content(first)
-        }
-    }
+    MenuFrame(title, "", rememberScrollState(), false, onDismiss, onDismiss) { content(first) }
     if (!touch) LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
 }
 

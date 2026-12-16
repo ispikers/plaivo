@@ -3,17 +3,23 @@ package xyz.spikers.plaivo
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -21,6 +27,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -30,14 +37,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -61,6 +75,8 @@ private enum class MenuPage {
     Rate,
 }
 
+private val INFO_STEP = 120.dp
+private val MENU_PEEK = 34.dp
 private val CONFIRM_KEYS = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
 
 private val Action.glyph
@@ -153,180 +169,243 @@ fun CardMenu(card: MediaCard, onDismiss: () -> Unit, onChanged: () -> Unit, onDe
             onDismiss()
         }
     }
-    val shape = RoundedCornerShape(16.dp)
     val touch = LocalTouch.current
-    MenuFrame(page != MenuPage.Main, { page = MenuPage.Main }, onDismiss) {
-        Column(
-            if (touch) Modifier.verticalScroll(rememberScrollState()).padding(Dims.gutter, 0.dp, Dims.gutter, 16.dp)
-            else
-                Modifier.width(460.dp)
-                    .background(Palette.bg, shape)
-                    .border(1.dp, Palette.outline, shape)
-                    .padding(20.dp)
-                    .onPreviewKeyEvent { e ->
-                        if (e.key !in CONFIRM_KEYS) return@onPreviewKeyEvent false
-                        when (e.type) {
-                            KeyEventType.KeyDown ->
-                                if (e.nativeKeyEvent.repeatCount == 0) {
-                                    pressed = true
-                                    false
-                                } else !pressed
-                            KeyEventType.KeyUp -> !pressed
-                            else -> false
-                        }
-                    },
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(card.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Palette.text, maxLines = 1)
-            if (card.subtitle.isNotEmpty()) Text(card.subtitle, fontSize = 13.sp, color = Palette.muted, maxLines = 1)
-            val m = menu
-            when (page) {
-                MenuPage.Main -> {
-                    var focus = true
-                    fun mod() = if (focus) Modifier.focusRequester(first).also { focus = false } else Modifier
-                    if (m == null)
-                        Text(
-                            failed?.let { "Could not load: $it" } ?: "Loading…",
-                            fontSize = 14.sp,
-                            color = Palette.muted,
-                        )
-                    m?.actions?.forEach { a ->
-                        when (a) {
-                            Action.DETAILS ->
-                                onDetails?.let { details ->
-                                    SettingsRow(
-                                        a.glyph,
-                                        actionLabel(a),
-                                        "",
-                                        mod(),
-                                        onClick = {
-                                            details()
-                                            onDismiss()
-                                        },
-                                    )
-                                }
-                            Action.SEASON -> Unit
-                            Action.DOWNLOAD ->
-                                if (saved) {
-                                    SettingsRow(
-                                        Glyph.Close,
-                                        "Remove download",
-                                        "Deletes it from this device",
-                                        mod(),
-                                        onClick = {
-                                            background.launch { core.removeDownload(card.server, card.key) }
-                                            onDismiss()
-                                        },
-                                    )
-                                } else {
-                                    downloadScopes(card.kind).forEach { (label, s) ->
-                                        SettingsRow(
-                                            Glyph.Download,
-                                            label,
-                                            "",
-                                            mod(),
-                                            onClick = {
-                                                download(context, card, s)
-                                                onDismiss()
-                                            },
-                                        )
-                                    }
-                                }
-                            else ->
+    val scroll = remember(page) { ScrollState(0) }
+    MenuFrame(
+        card.title,
+        card.subtitle,
+        scroll,
+        page != MenuPage.Main,
+        { page = MenuPage.Main },
+        onDismiss,
+        Modifier.onPreviewKeyEvent { e ->
+            if (touch || e.key !in CONFIRM_KEYS) return@onPreviewKeyEvent false
+            when (e.type) {
+                KeyEventType.KeyDown ->
+                    if (e.nativeKeyEvent.repeatCount == 0) {
+                        pressed = true
+                        false
+                    } else !pressed
+                KeyEventType.KeyUp -> !pressed
+                else -> false
+            }
+        },
+    ) {
+        val m = menu
+        when (page) {
+            MenuPage.Main -> {
+                var focus = true
+                fun mod() = if (focus) Modifier.focusRequester(first).also { focus = false } else Modifier
+                if (m == null)
+                    Text(failed?.let { "Could not load: $it" } ?: "Loading…", fontSize = 14.sp, color = Palette.muted)
+                m?.actions?.forEach { a ->
+                    when (a) {
+                        Action.DETAILS ->
+                            onDetails?.let { details ->
                                 SettingsRow(
                                     a.glyph,
                                     actionLabel(a),
                                     "",
                                     mod(),
                                     onClick = {
-                                        when (a) {
-                                            Action.FROM_START -> player { putExtra("fromStart", true) }
-                                            Action.TRAILER -> m.trailerKey?.let { player(it) }
-                                            Action.RATE -> page = MenuPage.Rate
-                                            Action.VERSIONS -> page = MenuPage.Versions
-                                            Action.FILE_INFO -> page = MenuPage.Info
-                                            else -> run(a)
-                                        }
+                                        details()
+                                        onDismiss()
                                     },
                                 )
-                        }
-                    }
-                    if (
-                        local && downloadScopes(card.kind).isNotEmpty() && (!Watch.inRoom || Watch.state?.host == true)
-                    ) {
-                        SettingsRow(
-                            Glyph.Group,
-                            "Watch together",
-                            if (Watch.inRoom) "Plays it for everyone in the room"
-                            else "Starts a room and plays it there",
-                            mod(),
-                            onClick = {
-                                Watch.share(card)
-                                onDismiss()
-                            },
-                        )
+                            }
+                        Action.SEASON -> Unit
+                        Action.DOWNLOAD ->
+                            if (saved) {
+                                SettingsRow(
+                                    Glyph.Close,
+                                    "Remove download",
+                                    "Deletes it from this device",
+                                    mod(),
+                                    onClick = {
+                                        background.launch { core.removeDownload(card.server, card.key) }
+                                        onDismiss()
+                                    },
+                                )
+                            } else {
+                                downloadScopes(card.kind).forEach { (label, s) ->
+                                    SettingsRow(
+                                        Glyph.Download,
+                                        label,
+                                        "",
+                                        mod(),
+                                        onClick = {
+                                            download(context, card, s)
+                                            onDismiss()
+                                        },
+                                    )
+                                }
+                            }
+                        else ->
+                            SettingsRow(
+                                a.glyph,
+                                actionLabel(a),
+                                "",
+                                mod(),
+                                onClick = {
+                                    when (a) {
+                                        Action.FROM_START -> player { putExtra("fromStart", true) }
+                                        Action.TRAILER -> m.trailerKey?.let { player(it) }
+                                        Action.RATE -> page = MenuPage.Rate
+                                        Action.VERSIONS -> page = MenuPage.Versions
+                                        Action.FILE_INFO -> page = MenuPage.Info
+                                        else -> run(a)
+                                    }
+                                },
+                            )
                     }
                 }
-                MenuPage.Versions ->
-                    m?.versions?.forEachIndexed { i, version ->
-                        SettingsRow(
-                            Glyph.Layers,
-                            version.label,
-                            version.value,
-                            if (i == 0) Modifier.focusRequester(first) else Modifier,
-                            onClick = { player { putExtra("version", i) } },
-                        )
-                    }
-                MenuPage.Info -> {
-                    m?.fileInfo?.forEach { line ->
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            modifier = if (line.header) Modifier.padding(top = 8.dp) else Modifier,
-                        ) {
-                            Text(
-                                line.label,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (line.header) Palette.text else Palette.muted,
-                                modifier = Modifier.width(96.dp),
-                            )
-                            Text(line.value, fontSize = 13.sp, color = Palette.text)
-                        }
-                    }
+                if (local && downloadScopes(card.kind).isNotEmpty() && (!Watch.inRoom || Watch.state?.host == true)) {
                     SettingsRow(
-                        Glyph.ChevronLeft,
-                        "Back",
-                        "",
-                        Modifier.focusRequester(first),
-                        onClick = { page = MenuPage.Main },
+                        Glyph.Group,
+                        "Watch together",
+                        if (Watch.inRoom) "Plays it for everyone in the room" else "Starts a room and plays it there",
+                        mod(),
+                        onClick = {
+                            Watch.share(card)
+                            onDismiss()
+                        },
                     )
                 }
-                MenuPage.Rate -> {
-                    val current = m?.stars?.toInt() ?: 0
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        (1..5).forEach { n ->
-                            StarButton(
-                                n <= current,
-                                (if (n == maxOf(current, 1)) Modifier.focusRequester(first) else Modifier).semantics {
-                                    contentDescription = "Rate $n of 5"
-                                },
-                            ) {
-                                rate(n.toUByte())
+            }
+            MenuPage.Versions ->
+                m?.versions?.forEachIndexed { i, version ->
+                    SettingsRow(
+                        Glyph.Layers,
+                        version.label,
+                        version.value,
+                        if (i == 0) Modifier.focusRequester(first) else Modifier,
+                        onClick = { player { putExtra("version", i) } },
+                    )
+                }
+            MenuPage.Info -> {
+                val step = with(LocalDensity.current) { INFO_STEP.toPx() }
+                SettingsRow(
+                    Glyph.ChevronLeft,
+                    "Back",
+                    "",
+                    Modifier.focusRequester(first).onKeyEvent { e ->
+                        val by =
+                            when (e.key) {
+                                Key.DirectionDown -> step
+                                Key.DirectionUp -> -step
+                                else -> return@onKeyEvent false
                             }
+                        if (e.type == KeyEventType.KeyDown) scope.launch { scroll.animateScrollBy(by) }
+                        true
+                    },
+                    onClick = { page = MenuPage.Main },
+                )
+                m?.fileInfo?.forEach { line ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = if (line.header) Modifier.padding(top = 8.dp) else Modifier,
+                    ) {
+                        Text(
+                            line.label,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (line.header) Palette.text else Palette.muted,
+                            modifier = Modifier.width(96.dp),
+                        )
+                        Text(line.value, fontSize = 13.sp, color = Palette.text)
+                    }
+                }
+            }
+            MenuPage.Rate -> {
+                val current = m?.stars?.toInt() ?: 0
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (1..5).forEach { n ->
+                        StarButton(
+                            n <= current,
+                            (if (n == maxOf(current, 1)) Modifier.focusRequester(first) else Modifier).semantics {
+                                contentDescription = "Rate $n of 5"
+                            },
+                        ) {
+                            rate(n.toUByte())
                         }
                     }
-                    if (current > 0) SettingsRow(Glyph.Close, "Clear rating", "", onClick = { rate(null) })
                 }
+                if (current > 0) SettingsRow(Glyph.Close, "Clear rating", "", onClick = { rate(null) })
             }
         }
         if (!touch) LaunchedEffect(page, menu != null) { runCatching { first.requestFocus() } }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class)
+private class PeekNext(private val margin: Float) : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val below = offset + size + margin - containerSize
+        return if (offset < margin) offset - margin else below.coerceAtLeast(0f)
+    }
+}
+
+private fun Modifier.scrollbar(scroll: ScrollState) = drawWithContent {
+    drawContent()
+    if (scroll.viewportSize == 0 || scroll.maxValue == 0) return@drawWithContent
+    val inset = 6.dp.toPx()
+    val width = 4.dp.toPx()
+    val track = size.height - inset * 2
+    val thumb = track * size.height / (size.height + scroll.maxValue)
+    val top = inset + (track - thumb) * scroll.value / scroll.maxValue
+    drawRoundRect(
+        Palette.tint(0.4f),
+        Offset(size.width - width - 6.dp.toPx(), top),
+        Size(width, thumb),
+        CornerRadius(width / 2),
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun MenuFrame(subpage: Boolean, onBack: () -> Unit, onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    if (!LocalTouch.current) Dialog(onDismissRequest = { if (subpage) onBack() else onDismiss() }, content = content)
+fun MenuFrame(
+    title: String,
+    subtitle: String,
+    scroll: ScrollState,
+    subpage: Boolean,
+    onBack: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    val rows = Arrangement.spacedBy(10.dp)
+    val header: @Composable () -> Unit = {
+        Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Palette.text, maxLines = 1)
+        if (subtitle.isNotEmpty()) Text(subtitle, fontSize = 13.sp, color = Palette.muted, maxLines = 1)
+    }
+    val window = LocalWindowInfo.current.containerSize
+    val maxHeight = with(LocalDensity.current) { window.height.toDp() } * 0.85f
+    if (!LocalTouch.current)
+        Dialog(onDismissRequest = { if (subpage) onBack() else onDismiss() }) {
+            Column(
+                modifier
+                    .width(460.dp)
+                    .heightIn(max = maxHeight)
+                    .background(Palette.bg, shape)
+                    .border(1.dp, Palette.outline, shape)
+                    .padding(vertical = 14.dp)
+            ) {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 6.dp), verticalArrangement = rows) { header() }
+                val density = LocalDensity.current
+                val spec = remember(density) { PeekNext(with(density) { MENU_PEEK.toPx() }) }
+                CompositionLocalProvider(LocalBringIntoViewSpec provides spec) {
+                    Column(
+                        Modifier.weight(1f, fill = false)
+                            .scrollbar(scroll)
+                            .verticalScroll(scroll)
+                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                        verticalArrangement = rows,
+                        content = content,
+                    )
+                }
+            }
+        }
     else
         ModalBottomSheet(
             onDismissRequest = onDismiss,
@@ -334,7 +413,13 @@ fun MenuFrame(subpage: Boolean, onBack: () -> Unit, onDismiss: () -> Unit, conte
             containerColor = Palette.bg,
         ) {
             BackHandler(subpage, onBack)
-            content()
+            Column(
+                modifier.scrollbar(scroll).verticalScroll(scroll).padding(Dims.gutter, 0.dp, Dims.gutter, 16.dp),
+                verticalArrangement = rows,
+            ) {
+                header()
+                content()
+            }
         }
 }
 
