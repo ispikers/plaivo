@@ -42,7 +42,7 @@ pub const DENSITY_MAX: u32 = 5;
 pub const DENSITY_LABELS: [&str; DENSITY_MAX as usize] =
     ["Smallest", "Small", "Medium", "Large", "Largest"];
 pub const SKIP_DELAY_MAX: i32 = 15;
-pub const AUTO_SKIP_NOTICE: f64 = 7.0;
+const AUTO_SKIP_NOTICE: f64 = 7.0;
 pub const SUBTITLE_COLORS: [(&str, &str); 4] = [
     ("FFFFFF", "White"),
     ("FFFF00", "Yellow"),
@@ -169,6 +169,11 @@ pub struct LibraryPrefs {
 
 pub fn seek_cancels_auto_skip(to: f64, start: f64, end: f64, auto_at: f64) -> bool {
     to >= start.min(auto_at) && to < end
+}
+
+pub fn auto_skip_notice_at(start: f64, auto_at: f64) -> f64 {
+    let earliest = if auto_at > start { start } else { 0.0 };
+    (auto_at - AUTO_SKIP_NOTICE).max(earliest)
 }
 
 pub fn countdown_left(seconds: u32, time: f64, anchor: &mut Option<f64>) -> f64 {
@@ -837,6 +842,15 @@ mod tests {
         let credits = |to| seek_cancels_auto_skip(to, 1200.0, 1300.0, 1215.0);
         assert!(!credits(1199.0));
         assert!(credits(1205.0));
+    }
+
+    #[test]
+    fn auto_skip_notice_waits_for_the_marker_when_the_delay_is_positive() {
+        assert_eq!(auto_skip_notice_at(60.0, 65.0), 60.0);
+        assert_eq!(auto_skip_notice_at(60.0, 75.0), 68.0);
+        assert_eq!(auto_skip_notice_at(60.0, 60.0), 53.0);
+        assert_eq!(auto_skip_notice_at(60.0, 57.0), 50.0);
+        assert_eq!(auto_skip_notice_at(1.0, 0.0), 0.0);
     }
 
     #[test]

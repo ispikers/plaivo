@@ -6,10 +6,10 @@ use plaivo_core::plex::{
 };
 use plaivo_core::prefs::{self, LANGUAGES, LanguagePrefs, LanguageRule, SubtitleMode, TrackInfo};
 use plaivo_core::settings::{
-    AUTO_SKIP_NOTICE, BLUR_PARAM, COUNTDOWN_STEPS, CardPrefs, DENSITY_LABELS, EpisodePoster,
-    GridSpacing, HomeClock, PlaybackRule, SEEK_LARGE_STEPS, SEEK_SMALL_STEPS, SKIP_DELAY_MAX,
-    SUBTITLE_BACKGROUND_STEPS, SUBTITLE_COLORS, SUBTITLE_LIFT_STEPS, SUBTITLE_SIZE_STEPS, Scale,
-    Settings, SkipMode, Steps, Theme, ViewMode, library_key, rank_in,
+    BLUR_PARAM, COUNTDOWN_STEPS, CardPrefs, DENSITY_LABELS, EpisodePoster, GridSpacing, HomeClock,
+    PlaybackRule, SEEK_LARGE_STEPS, SEEK_SMALL_STEPS, SKIP_DELAY_MAX, SUBTITLE_BACKGROUND_STEPS,
+    SUBTITLE_COLORS, SUBTITLE_LIFT_STEPS, SUBTITLE_SIZE_STEPS, Scale, Settings, SkipMode, Steps,
+    Theme, ViewMode, auto_skip_notice_at, library_key, rank_in,
 };
 use plaivo_core::trackers::{
     self, Media, PlayState, Poll, Service, SignInFailure, Status, Trackers,
@@ -2543,12 +2543,13 @@ impl Plaivo {
             .iter()
             .filter_map(|m| {
                 let labels = m.kind.labels()?;
-                let at = settings.auto_skip_at(m.kind, m.start_time_offset as f64 / 1000.0);
+                let start = m.start_time_offset as f64 / 1000.0;
+                let at = settings.auto_skip_at(m.kind, start);
                 Some(SkipMarker {
                     kind: m.kind,
                     mode: settings.skip_mode(m.kind),
                     auto_at_ms: (at * 1000.0) as u64,
-                    notice_at_ms: ((at - AUTO_SKIP_NOTICE).max(0.0) * 1000.0) as u64,
+                    notice_at_ms: (auto_skip_notice_at(start, at) * 1000.0) as u64,
                     label: labels.skip.into(),
                     skipping_label: labels.skipping.into(),
                     skipped_label: labels.skipped.into(),

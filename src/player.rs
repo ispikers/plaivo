@@ -6,7 +6,7 @@ use crate::plex::{
 };
 use crate::prefs::{self, LanguagePrefs, LanguageRule, TrackInfo};
 use crate::settings::{
-    AUTO_SKIP_NOTICE, CardPrefs, Scale, SkipMode, library_key, seek_cancels_auto_skip,
+    CardPrefs, Scale, SkipMode, auto_skip_notice_at, library_key, seek_cancels_auto_skip,
 };
 use crate::ui::settings::quality_label;
 use crate::ui::theme::{self, Icon};
@@ -147,6 +147,7 @@ pub struct Skip {
     pub end: f64,
     auto: bool,
     at: f64,
+    notice: f64,
 }
 
 pub type Crumb = (SharedString, Option<Nav>);
@@ -772,12 +773,14 @@ impl Plaivo {
                 let labels = m.kind.labels()?;
                 let mode = self.settings.skip_mode(m.kind);
                 let start = m.start_time_offset as f64 / 1000.0;
+                let at = self.settings.auto_skip_at(m.kind, start);
                 (mode != SkipMode::Off).then(|| Skip {
                     labels,
                     start,
                     end: m.end_time_offset as f64 / 1000.0,
                     auto: mode == SkipMode::Auto,
-                    at: self.settings.auto_skip_at(m.kind, start),
+                    at,
+                    notice: auto_skip_notice_at(start, at),
                 })
             })
             .collect();
@@ -1368,7 +1371,7 @@ impl Plaivo {
         let skipping = !self.watch_holds() || self.watch_controls();
         self.player.skips.iter().find_map(|s| match s.auto {
             false => (t >= s.start && t < s.end - 1.0).then_some((s, None)),
-            true => (skipping && t >= s.at - AUTO_SKIP_NOTICE && t < s.at && s.at < s.end - 1.0)
+            true => (skipping && t >= s.notice && t < s.at && s.at < s.end - 1.0)
                 .then_some((s, Some(s.at - t))),
         })
     }
@@ -1379,7 +1382,7 @@ impl Plaivo {
             .player
             .skips
             .iter_mut()
-            .find(|s| s.auto && t >= s.at - AUTO_SKIP_NOTICE && t < s.at)
+            .find(|s| s.auto && t >= s.notice && t < s.at)
         {
             s.auto = false;
         }
