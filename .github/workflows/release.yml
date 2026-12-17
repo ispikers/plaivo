@@ -116,8 +116,17 @@ jobs:
             items="$(git log --format=%s "${prev:+$prev..}$GITHUB_REF_NAME" | grep -vE '^[a-z]+\((xtask|site|libmpv|clippy)\)' | sed -nE "s/^$1\(([^)]+)\)!?: (.*)/- **\u\1:** \u\2/p; s/^$1!?: (.*)/- \u\1/p" || true)"
             [ -z "$items" ] || printf '### %s\n%s\n\n' "$2" "$items"
           }
-          gh release create "$GITHUB_REF_NAME" --draft --title "Plaivo $GITHUB_REF_NAME" --notes "$(section feat New; section fix Fixed)"$'\n\n' --generate-notes ${prev:+--notes-start-tag "$prev"}
           for channel in win osx; do
             dir=windows; [ "$channel" = osx ] && dir=macos
             vpk upload github --repoUrl "https://github.com/$GITHUB_REPOSITORY" --token "$GH_TOKEN" --channel "$channel" --outputDir "$dir" --tag "$GITHUB_REF_NAME" --releaseName "Plaivo $GITHUB_REF_NAME" --merge
           done
+          generated="$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" ${prev:+-f previous_tag_name="$prev"} --jq .body)"
+          gh release edit "$GITHUB_REF_NAME" --notes "$(section feat New; section fix Fixed)"$'\n\n'"$generated"
+      - name: Check one draft holds both platforms
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases" --jq "[.[] | select(.tag_name == \"$GITHUB_REF_NAME\")] | length == 1 and (.[0].assets | map(.name) | contains([\"releases.win.json\", \"releases.osx.json\"]))" | grep -qx true || {
+            echo "$GITHUB_REF_NAME must be one release with both releases.win.json and releases.osx.json; fix the drafts before publishing"
+            exit 1
+          }
