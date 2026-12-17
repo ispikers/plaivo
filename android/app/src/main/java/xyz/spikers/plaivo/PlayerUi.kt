@@ -240,9 +240,10 @@ fun PlayerScreen(player: PlayerActivity) {
     LaunchedEffect(controls, p?.key) { scrub = null }
     val sleepWarning = sleepIn != null
     LaunchedEffect(sleepWarning) {
-        if (sleepWarning && panel != null) {
+        if (sleepWarning && (panel != null || controls)) {
             panel = null
-            target = Target.Play
+            controls = false
+            runCatching { root.requestFocus() }
         }
     }
     LaunchedEffect(cue) {
@@ -262,7 +263,7 @@ fun PlayerScreen(player: PlayerActivity) {
                 panel = open.parent
                 if (open.parent == null) target = Target.Play
             }
-            sleepIn != null && !controls -> SleepTimer.restart()
+            sleepIn != null -> SleepTimer.restart()
             upNext != null && !controls -> player.cancelUpNext()
             skipPending && !controls -> skipCancel()
             controls && !paused -> {
@@ -286,7 +287,10 @@ fun PlayerScreen(player: PlayerActivity) {
                         awaitPointerEventScope {
                             while (true) {
                                 val e = awaitPointerEvent(PointerEventPass.Initial)
-                                if (e.type == PointerEventType.Release) lastInput = System.nanoTime()
+                                if (e.type == PointerEventType.Release) {
+                                    lastInput = System.nanoTime()
+                                    if (sleepIn != null) SleepTimer.restart()
+                                }
                             }
                         }
                     }
@@ -302,6 +306,11 @@ fun PlayerScreen(player: PlayerActivity) {
                     return@onPreviewKeyEvent false
                 }
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (sleepIn != null) {
+                    SleepTimer.restart()
+                    swallow = e.key
+                    return@onPreviewKeyEvent true
+                }
                 when (e.key) {
                     Key.MediaPlayPause,
                     Key.MediaPlay,
@@ -336,10 +345,12 @@ fun PlayerScreen(player: PlayerActivity) {
                     Key.Enter,
                     Key.NumPadEnter ->
                         when {
-                            sleepIn != null -> SleepTimer.restart()
                             upNext != null -> player.playNext()
                             skip != null -> skipNow()
-                            else -> show(Target.Play)
+                            else -> {
+                                player.togglePause()
+                                show(Target.Play)
+                            }
                         }
                     Key.DirectionLeft -> {
                         if (step != 0L) player.seekBy(-step)
@@ -657,8 +668,6 @@ fun PlayerScreen(player: PlayerActivity) {
                 "Jumps to ${fmtTime(skip.endMs.toLong())}",
                 "Skip now",
                 Glyph.FastForward,
-                "OK skips now · Back cancels",
-                controls,
                 skipNow,
                 skipCancel,
                 corner,
@@ -697,8 +706,6 @@ fun PlayerScreen(player: PlayerActivity) {
                 "Still watching?",
                 "Continue",
                 Glyph.Check,
-                "OK or Back keeps watching",
-                controls,
                 SleepTimer::restart,
                 player::sleep,
                 corner,
@@ -712,8 +719,6 @@ fun PlayerScreen(player: PlayerActivity) {
                 next.subtitle,
                 "Play now",
                 Glyph.Play,
-                "OK plays now · Back cancels",
-                controls,
                 player::playNext,
                 player::cancelUpNext,
                 corner,
@@ -805,8 +810,6 @@ private fun Countdown(
     title: String,
     action: String,
     glyph: Glyph,
-    keys: String,
-    controls: Boolean,
     onAction: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier,
@@ -837,40 +840,31 @@ private fun Countdown(
         }
         return
     }
-    Column(
+    Row(
         modifier
-            .width(if (image != null) 440.dp else 320.dp)
+            .widthIn(max = 440.dp)
             .background(Palette.surface.copy(alpha = 0.97f), RoundedCornerShape(12.dp))
             .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (image != null)
-                AsyncImage(
-                    model = image,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier =
-                        Modifier.width(128.dp).height(72.dp).clip(RoundedCornerShape(6.dp)).background(Palette.bg),
-                )
-            Column(Modifier.weight(1f)) {
-                Text(heading, fontSize = 12.sp, color = Palette.muted)
-                Text(
-                    title,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Palette.text,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!controls) Text(keys, fontSize = 12.sp, color = Palette.muted)
-            }
-        }
-        if (controls) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PanelRow(glyph, action, "", Modifier.weight(1f), onClick = onAction)
-                PanelRow(cancelGlyph, cancel, "", Modifier.weight(1f), onClick = onCancel)
-            }
+        if (image != null)
+            AsyncImage(
+                model = image,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.width(128.dp).height(72.dp).clip(RoundedCornerShape(6.dp)).background(Palette.bg),
+            )
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(heading, fontSize = 12.sp, color = Palette.muted)
+            Text(
+                title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Palette.text,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
