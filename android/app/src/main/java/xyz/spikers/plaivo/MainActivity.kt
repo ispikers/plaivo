@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
@@ -132,7 +133,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         DownloadService.unblock()
-        resumes++
+        lifecycleScope.launch {
+            stopReport?.join()
+            resumes++
+        }
     }
 
     private fun play(card: MediaCard) {

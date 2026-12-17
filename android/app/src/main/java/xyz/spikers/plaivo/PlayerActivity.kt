@@ -101,6 +101,9 @@ private val INTERRUPTIONS =
     )
 private val reports = Dispatchers.IO.limitedParallelism(1)
 
+var stopReport: Job? = null
+    private set
+
 val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 
 fun fmtSpeed(s: Float) = if (s == 1f) "Normal" else "${s.toString().removeSuffix(".0")}×"
@@ -761,6 +764,11 @@ class PlayerActivity : ComponentActivity() {
         if (p.server != b.server || p.key != b.key) watch(b)
     }
 
+    override fun onPause() {
+        super.onPause()
+        if (isFinishing) playback?.takeIf { it !== ended }?.let { end(it) }
+    }
+
     override fun onStop() {
         super.onStop()
         session?.release()
@@ -781,14 +789,16 @@ class PlayerActivity : ComponentActivity() {
         ended = p
         val time = exo.currentPosition.coerceAtLeast(0).toULong()
         val session = p.transcodeSession
-        return background.launch(reports) {
-            if (release && session != null) {
-                core.releaseTranscode(p.server, p.key, time, p.durationMs, session)
-            } else {
-                core.report(p.server, p.key, PlayState.STOPPED, time, p.durationMs, session)
-                session?.let { core.stopTranscode(p.server, it) }
+        return background
+            .launch(reports) {
+                if (release && session != null) {
+                    core.releaseTranscode(p.server, p.key, time, p.durationMs, session)
+                } else {
+                    core.report(p.server, p.key, PlayState.STOPPED, time, p.durationMs, session)
+                    session?.let { core.stopTranscode(p.server, it) }
+                }
             }
-        }
+            .also { stopReport = it }
     }
 
     private fun report(state: PlayState) {
