@@ -65,6 +65,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.LocalTextStyle
 import androidx.tv.material3.Text
@@ -1521,7 +1522,13 @@ fun SettingsRow(
             Column(Modifier.weight(1f)) {
                 Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Palette.text, maxLines = 1)
                 if (detail.isNotEmpty())
-                    Text(detail, fontSize = 12.sp, color = Palette.muted, maxLines = if (touch) 3 else 1)
+                    Text(
+                        detail,
+                        fontSize = 12.sp,
+                        lineHeight = 1.2.em,
+                        color = Palette.muted,
+                        maxLines = if (touch) 3 else 1,
+                    )
             }
             trailing()
         }
