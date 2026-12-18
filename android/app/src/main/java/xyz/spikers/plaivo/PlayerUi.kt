@@ -256,7 +256,7 @@ fun PlayerScreen(player: PlayerActivity) {
         controls = true
         target = focus
     }
-    BackHandler {
+    fun back() {
         val open = panel
         when {
             open != null -> {
@@ -273,6 +273,7 @@ fun PlayerScreen(player: PlayerActivity) {
             else -> player.finish()
         }
     }
+    BackHandler(onBack = ::back)
 
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
@@ -312,6 +313,12 @@ fun PlayerScreen(player: PlayerActivity) {
                     return@onPreviewKeyEvent true
                 }
                 when (e.key) {
+                    // Compose turns an unhandled Back into a focus exit, which would eat it before BackHandler
+                    Key.Back -> {
+                        if (e.nativeKeyEvent.repeatCount == 0) back()
+                        swallow = e.key
+                        return@onPreviewKeyEvent true
+                    }
                     Key.MediaPlayPause,
                     Key.MediaPlay,
                     Key.MediaPause -> {
