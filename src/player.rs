@@ -2324,12 +2324,14 @@ impl Plaivo {
             return self.player.ends.take().is_some();
         }
         let left = (p.duration - p.time).max(0.) / self.speed().max(0.1);
-        let at = SystemTime::now() + Duration::from_secs_f64(left);
+        let Some(at) = Duration::try_from_secs_f64(left)
+            .ok()
+            .and_then(|d| SystemTime::now().checked_add(d))
+        else {
+            return self.player.ends.take().is_some();
+        };
         let held = p.ends.as_ref().is_some_and(|(e, _)| {
-            e.duration_since(at)
-                .or_else(|_| at.duration_since(*e))
-                .unwrap_or_default()
-                < ENDS_DRIFT
+            e.duration_since(at).unwrap_or_else(|err| err.duration()) < ENDS_DRIFT
         });
         if held {
             return false;
