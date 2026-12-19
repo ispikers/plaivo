@@ -27,6 +27,7 @@ pub const WATCH_HINT_FOR: Duration = Duration::from_secs(4);
 const QUIT_REPORT_WAIT: Duration = Duration::from_secs(2);
 const HOME_REFRESH: Duration = Duration::from_secs(120);
 const CACHE_RENDER: Duration = Duration::from_millis(250);
+const ENDS_DRIFT: Duration = Duration::from_secs(2);
 const SESSION_SYNC_SECS: f64 = 5.0;
 const SESSION_POSTER: (u32, u32) = (400, 600);
 
@@ -223,6 +224,7 @@ pub struct Player {
     pub hint: Option<(Icon, SharedString)>,
     hint_task: Option<Task<()>>,
     clock_task: Option<Task<()>>,
+    ends: Option<(SystemTime, SharedString)>,
     reports: Reports,
 }
 
@@ -1888,10 +1890,12 @@ impl Plaivo {
                 if self.up_next().is_some_and(|(_, left)| left <= 0.0) {
                     self.play_up_next(cx);
                 }
-                shown(self) != before
+                let ends = self.refresh_ends() && self.controls_shown();
+                ends || shown(self) != before
             }
             mpv::Event::Duration(d) => {
                 self.player.duration = d;
+                self.refresh_ends();
                 self.watch_feed(true);
                 self.sync_session();
                 true
@@ -2307,10 +2311,36 @@ impl Plaivo {
                 .await;
             this.update(cx, |this, cx| {
                 this.player.clock_task = None;
+                this.refresh_ends();
                 cx.notify();
             })
             .ok();
         }));
+    }
+
+    fn refresh_ends(&mut self) -> bool {
+        let p = &self.player;
+        if p.duration <= 0. {
+            return self.player.ends.take().is_some();
+        }
+        let left = (p.duration - p.time).max(0.) / self.speed().max(0.1);
+        let at = SystemTime::now() + Duration::from_secs_f64(left);
+        let held = p.ends.as_ref().is_some_and(|(e, _)| {
+            e.duration_since(at)
+                .or_else(|_| at.duration_since(*e))
+                .unwrap_or_default()
+                < ENDS_DRIFT
+        });
+        if held {
+            return false;
+        }
+        let text = format!("Ends at {}", crate::clock::local_time_in(left));
+        self.player.ends = Some((at, text.into()));
+        true
+    }
+
+    pub fn ends_text(&self) -> Option<SharedString> {
+        self.player.ends.as_ref().map(|(_, t)| t.clone())
     }
 
     pub fn add_external_subtitle(&mut self, url: String, title: String, lang: String) {

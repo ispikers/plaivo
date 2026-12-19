@@ -603,12 +603,7 @@ impl Plaivo {
         let muted = self.player.muted || self.player.volume == 0.;
         let scale = self.settings.scale;
         let title_max = (f32::from(window.viewport_size().width) / 2. - 180.).max(160.);
-        let ends = (dur > 0.).then(|| {
-            format!(
-                "Ends at {}",
-                clock::local_time_in((dur - pos).max(0.) / self.speed().max(0.1))
-            )
-        });
+        let ends = self.ends_text();
         let controls = div()
             .absolute()
             .size_full()
