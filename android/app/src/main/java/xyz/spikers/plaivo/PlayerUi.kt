@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -45,8 +46,10 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -98,6 +101,8 @@ import java.util.Date
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.sign
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import uniffi.plaivo_ffi.Card as MediaCard
@@ -110,9 +115,9 @@ import uniffi.plaivo_ffi.qualityLabel
 import uniffi.plaivo_ffi.skipButtonShown
 import uniffi.plaivo_ffi.speedLabel
 
-private const val CONTROLS_FOR_MS = 3000L
+private val CONTROLS_FOR = 3.seconds
 private const val HOLD_EVERY = 5
-private const val HINT_MS = 1200L
+private val HINT = 1200.milliseconds
 private const val SLEEP_WARNING_S = 30
 const val MINUTE_MS = 60_000L
 private const val ENDS_DRIFT_MS = 2_000L
@@ -189,7 +194,7 @@ fun PlayerScreen(player: PlayerActivity) {
                 } else if (player.upNextCancelled) {
                     upNext = null
                 }
-                delay(250)
+                delay(250.milliseconds)
             }
         }
     }
@@ -230,14 +235,14 @@ fun PlayerScreen(player: PlayerActivity) {
         if (!controls || !hideable) return@LaunchedEffect
         snapshotFlow { lastInput }
             .collectLatest {
-                delay(CONTROLS_FOR_MS)
+                delay(CONTROLS_FOR)
                 controls = false
                 root.requestFocus()
             }
     }
     LaunchedEffect(hint) {
         if (hint != null) {
-            delay(HINT_MS)
+            delay(HINT)
             hint = null
         }
     }
@@ -256,7 +261,7 @@ fun PlayerScreen(player: PlayerActivity) {
     }
     LaunchedEffect(cue) {
         if (cue != 0L) {
-            delay(HINT_MS)
+            delay(HINT)
             cue = 0L
         }
     }
@@ -917,9 +922,15 @@ private fun Scrubber(
     onScrub: (Float) -> Unit,
     onDone: () -> Unit,
 ) {
+    val state = remember { SliderState(Snapshot.withoutReadObservation(played)) }
+    val latest by rememberUpdatedState(played)
+    LaunchedEffect(state) { snapshotFlow { latest() }.collect { state.value = it } }
     Slider(
-        value = played(),
-        onValueChange = onScrub,
+        state = state,
+        onValueChange = {
+            state.value = it
+            onScrub(it)
+        },
         modifier = modifier.height(48.dp),
         enabled = enabled,
         onValueChangeFinished = onDone,

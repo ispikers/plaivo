@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -58,15 +57,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import uniffi.plaivo_ffi.Card as MediaCard
 import uniffi.plaivo_ffi.PlexUser
 import uniffi.plaivo_ffi.Row as MediaRow
 import uniffi.plaivo_ffi.ServerInfo
 
-private const val HERO_ADVANCE_MS = 8000L
+private val HERO_ADVANCE = 8.seconds
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PhoneHome(
     server: ServerInfo?,
@@ -225,7 +224,7 @@ private fun Hero(cards: List<MediaCard>, open: (MediaCard) -> Unit, modifier: Mo
     LaunchedEffect(pager, dragged, cards.size) {
         if (dragged || cards.size < 2) return@LaunchedEffect
         while (true) {
-            delay(HERO_ADVANCE_MS)
+            delay(HERO_ADVANCE)
             pager.animateScrollToPage((pager.currentPage + 1) % cards.size)
         }
     }

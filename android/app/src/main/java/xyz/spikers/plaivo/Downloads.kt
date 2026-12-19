@@ -41,12 +41,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.plaivo_ffi.Card as MediaCard
 import uniffi.plaivo_ffi.Download
 import uniffi.plaivo_ffi.DownloadListener
 import uniffi.plaivo_ffi.DownloadScope
@@ -81,10 +81,11 @@ object DownloadQueue : DownloadListener {
 
 fun freeSpace(dir: File): ULong {
     val storage = App.instance.getSystemService(StorageManager::class.java)
-    runCatching {
-        return storage.getAllocatableBytes(storage.getUuidForPath(dir)).toULong()
+    return try {
+        storage.getAllocatableBytes(storage.getUuidForPath(dir)).toULong()
+    } catch (e: IOException) {
+        dir.usableSpace.toULong()
     }
-    return dir.usableSpace.toULong()
 }
 
 fun fmtSize(bytes: ULong): String = Formatter.formatShortFileSize(App.instance, bytes.toLong())
@@ -112,7 +113,7 @@ fun DownloadsScreen(play: (server: String, key: String) -> Unit) {
     val inset = if (touch) 0.dp else 7.dp
     val queue = entries.filter { it.state != DownloadState.DONE }
     val done = entries.filter { it.state == DownloadState.DONE }.map { "${it.id}/${it.watched}" }
-    val library by produceState(emptyList<MediaCard>(), done) { value = io { core.offlineLibrary() } }
+    val library by produceState(emptyList(), done) { value = io { core.offlineLibrary() } }
     val free by produceState<ULong?>(null, done) { value = io { freeSpace(DownloadQueue.root) } }
     val keys = remember(queue, library) { queue.map { "q/${it.id}" } + library.map { it.id } }
     val header = remember { FocusRequester() }

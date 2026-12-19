@@ -16,6 +16,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.allCaps
+import androidx.compose.foundation.text.input.maxLengthTrim
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,7 +27,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
@@ -226,6 +230,8 @@ object Watch : WatchListener {
     }
 }
 
+private val roomCodeInput = InputTransformation.allCaps(Locale("en")).maxLengthTrim(12)
+
 @Composable
 fun WatchTogetherScreen() {
     val s = Watch.state
@@ -237,9 +243,10 @@ fun WatchTogetherScreen() {
         val hadFocus = remember(s, Watch.item, Watch.mismatch, Watch.rooms) { focused }
         LaunchedEffect(s, Watch.item, Watch.mismatch, Watch.rooms) { if (hadFocus && !focused) anchor.requestFocus() }
     }
-    var code by rememberSaveable { mutableStateOf("") }
+    val code = rememberTextFieldState()
     fun join() {
-        if (code.isNotBlank()) Watch.join(code)
+        val room = code.text.toString()
+        if (room.isNotBlank()) Watch.join(room)
     }
     Column(
         Modifier.fillMaxSize()
@@ -390,12 +397,12 @@ fun WatchTogetherScreen() {
                 ) {
                     Field(
                         code,
-                        { code = it.uppercase().take(12) },
                         "Room code, like ABC-234",
                         KeyboardType.Ascii,
                         ImeAction.Go,
                         ::join,
                         if (touch) Modifier.weight(1f) else Modifier,
+                        inputTransformation = roomCodeInput,
                     )
                     ActionButton("Join", ::join)
                 }

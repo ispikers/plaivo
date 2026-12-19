@@ -101,7 +101,7 @@ private fun MacrobenchmarkScope.leavePlayer(underneath: BySelector) {
     error("Back did not close the player")
 }
 
-private inline fun MacrobenchmarkScope.press(key: UiDevice.() -> Boolean) {
-    device.key()
+private inline fun MacrobenchmarkScope.press(action: UiDevice.() -> Boolean) {
+    device.action()
     device.waitForIdle()
 }

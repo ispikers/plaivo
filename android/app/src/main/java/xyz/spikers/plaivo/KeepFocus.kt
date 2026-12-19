@@ -17,8 +17,9 @@ import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.InspectorInfo
 
-data class KeptFocus(val item: Modifier.(String, Int) -> Modifier, val restore: Modifier)
+data class KeptFocus(val tracked: Modifier.(String, Int) -> Modifier, val restore: Modifier)
 
 val enterAcross = setOf(FocusDirection.Up, FocusDirection.Down, FocusDirection.Enter)
 val enterFromSide = setOf(FocusDirection.Left, FocusDirection.Right)
@@ -38,7 +39,7 @@ fun keepFocus(
         remember(restoreFrom) {
             Modifier.focusProperties { onEnter = { if (requestedFocusDirection in restoreFrom) keeper.restore() } }
         }
-    return KeptFocus(keeper.item, restore)
+    return KeptFocus(keeper.tracked, restore)
 }
 
 private class FocusKeeper(private val keys: State<List<String>>, private val last: MutableState<String?>) {
@@ -49,7 +50,7 @@ private class FocusKeeper(private val keys: State<List<String>>, private val las
         last.value?.let(requesters::get)?.requestFocus()
     }
 
-    val item: Modifier.(String, Int) -> Modifier = { key, index ->
+    val tracked: Modifier.(String, Int) -> Modifier = { key, index ->
         focusRequester(requesters.getOrPut(key) { FocusRequester() }).then(Tracked(key, index, this@FocusKeeper))
     }
 
@@ -74,6 +75,12 @@ private class FocusKeeper(private val keys: State<List<String>>, private val las
 private data class Tracked(val key: String, val index: Int, val keeper: FocusKeeper) :
     ModifierNodeElement<TrackedNode>() {
     override fun create() = TrackedNode(key, index, keeper)
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "tracked"
+        properties["key"] = key
+        properties["index"] = index
+    }
 
     override fun update(node: TrackedNode) {
         node.key = key

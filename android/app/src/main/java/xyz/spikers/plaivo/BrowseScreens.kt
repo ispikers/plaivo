@@ -39,8 +39,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -57,7 +59,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -82,7 +83,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import uniffi.plaivo_ffi.Card as MediaCard
@@ -97,7 +100,7 @@ import uniffi.plaivo_ffi.librarySorts
 
 private const val PAGE = 120
 private const val PREFETCH = 30
-private const val SEARCH_DEBOUNCE_MS = 500L
+private val SEARCH_DEBOUNCE = 500.milliseconds
 private val TOUCH_POSTER = 150.dp
 private const val GRID_HEADER = "header"
 
@@ -509,8 +512,7 @@ private class PagedCards(private val server: String, private val key: String, pr
     }
 }
 
-private fun positions(first: Int?, last: Int?) =
-    if (first == null || last == null) IntRange.EMPTY else first - 1..last - 1
+private fun positions(first: Int?, last: Int?) = if (first == null || last == null) IntRange.EMPTY else first - 1..<last
 
 @Composable
 fun PagedGrid(
@@ -724,7 +726,7 @@ private fun PosterList(
     val touch = LocalTouch.current
     val look = LocalAppearance.current
     val focus = if (touch) null else posterFocus(keys, focusFirst)
-    fun Modifier.track(key: String, index: Int) = focus?.item?.invoke(this, key, index) ?: this
+    fun Modifier.track(key: String, index: Int) = focus?.tracked?.invoke(this, key, index) ?: this
     val menu = LocalCardMenu.current
     val shape = RoundedCornerShape(12.dp)
     val scale = (look.listPoster.value - 70f) / 50f
@@ -827,24 +829,26 @@ private fun searchStatus(searching: Boolean, query: String, results: List<MediaC
 
 @Composable
 fun SearchScreen(play: (MediaCard) -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
+    val query = rememberTextFieldState()
     var results by remember { mutableStateOf<List<MediaCard>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(query) {
-        val q = query.trim()
-        if (q.isEmpty()) {
-            searching = false
-            results = emptyList()
-            return@LaunchedEffect
-        }
-        delay(SEARCH_DEBOUNCE_MS)
-        searching = true
-        results = io { core.search(q) }
-        searching = false
+        snapshotFlow { query.text.trim().toString() }
+            .collectLatest { q ->
+                if (q.isEmpty()) {
+                    searching = false
+                    results = emptyList()
+                    return@collectLatest
+                }
+                delay(SEARCH_DEBOUNCE)
+                searching = true
+                results = io { core.search(q) }
+                searching = false
+            }
     }
-    if (LocalTouch.current)
-        return TouchSearch(query, { query = it }, results, searchStatus(searching, query, results), play)
+    val status = searchStatus(searching, query.text.toString(), results)
+    if (LocalTouch.current) return TouchSearch(query, results, status, play)
     PosterGrid(
         results,
         remember(results) { cardKeys(results) },
@@ -852,15 +856,14 @@ fun SearchScreen(play: (MediaCard) -> Unit) {
         header = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 BasicTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    singleLine = true,
+                    query,
+                    Modifier.widthIn(max = 520.dp).fillMaxWidth().onFocusChanged { focused = it.isFocused },
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     textStyle = TextStyle(fontSize = 16.sp, color = Palette.text),
                     cursorBrush = SolidColor(Palette.text),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = {}),
-                    modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth().onFocusChanged { focused = it.isFocused },
-                    decorationBox = { field ->
+                    onKeyboardAction = {},
+                    decorator = { field ->
                         Row(
                             Modifier.height(44.dp)
                                 .background(Palette.surface, CircleShape)
@@ -877,14 +880,13 @@ fun SearchScreen(play: (MediaCard) -> Unit) {
                         ) {
                             GlyphIcon(Glyph.Search, 20.dp, Palette.muted)
                             Box(Modifier.weight(1f)) {
-                                if (query.isEmpty())
+                                if (query.text.isEmpty())
                                     Text("Search your libraries", fontSize = 16.sp, color = Palette.muted)
                                 field()
                             }
                         }
                     },
                 )
-                val status = searchStatus(searching, query, results)
                 if (status.isNotEmpty()) Text(status, fontSize = 13.sp, color = Palette.muted)
             }
         },
@@ -892,13 +894,7 @@ fun SearchScreen(play: (MediaCard) -> Unit) {
 }
 
 @Composable
-private fun TouchSearch(
-    query: String,
-    onQuery: (String) -> Unit,
-    results: List<MediaCard>,
-    status: String,
-    play: (MediaCard) -> Unit,
-) {
+private fun TouchSearch(query: TextFieldState, results: List<MediaCard>, status: String, play: (MediaCard) -> Unit) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) {
@@ -907,18 +903,17 @@ private fun TouchSearch(
     }
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
-            value = query,
-            onValueChange = onQuery,
+            query,
             modifier =
                 Modifier.fillMaxWidth()
                     .padding(start = Dims.gutter, end = Dims.gutter, top = 12.dp)
                     .focusRequester(focus),
             placeholder = { M3Text("Search your libraries") },
             leadingIcon = { GlyphIcon(Glyph.Search, 20.dp, Palette.muted) },
-            singleLine = true,
+            lineLimits = TextFieldLineLimits.SingleLine,
             shape = CircleShape,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+            onKeyboardAction = { keyboard?.hide() },
         )
         Box(Modifier.weight(1f)) {
             PosterGrid(

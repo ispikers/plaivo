@@ -20,9 +20,16 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -36,8 +43,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -50,13 +57,12 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -64,7 +70,7 @@ import kotlinx.coroutines.launch
 import uniffi.plaivo_ffi.JellyfinProbe
 import uniffi.plaivo_ffi.PlaivoException
 
-private const val QUICK_CONNECT_POLL_MS = 2000L
+private val QUICK_CONNECT_POLL = 2.seconds
 private val ERROR = Color(0xFFFF8A80)
 private val FORM_WIDTH = 520.dp
 
@@ -73,9 +79,10 @@ fun AddServerScreen(onBack: (() -> Unit)?, takeFocus: Boolean, onAdded: (name: S
     val scope = rememberCoroutineScope()
     val added by rememberUpdatedState(onAdded)
     val done by rememberUpdatedState(onDone)
-    var address by rememberSaveable { mutableStateOf("") }
-    var username by rememberSaveable { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
+    val address = rememberTextFieldState()
+    val username = rememberTextFieldState()
+    val password = remember { TextFieldState() }
+    var probed by remember { mutableStateOf("") }
     var found by remember { mutableStateOf<JellyfinProbe?>(null) }
     var code by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -89,6 +96,17 @@ fun AddServerScreen(onBack: (() -> Unit)?, takeFocus: Boolean, onAdded: (name: S
     if (onBack != null) BackHandler(onBack = onBack)
     LaunchedEffect(Unit) { if (takeFocus) addressFocus.requestFocus() }
     LaunchedEffect(found) { if (found != null) userFocus.requestFocus() }
+    LaunchedEffect(address) {
+        snapshotFlow { address.text.toString() }
+            .collect {
+                if (it != probed) {
+                    job?.cancel()
+                    found = null
+                    code = null
+                    busy = false
+                }
+            }
+    }
     fun attemptJob(block: suspend () -> Unit) {
         job?.cancel()
         val mine = ++attempt
@@ -122,19 +140,23 @@ fun AddServerScreen(onBack: (() -> Unit)?, takeFocus: Boolean, onAdded: (name: S
         }
     }
     fun probe() {
-        if (address.isBlank()) return
+        val target = address.text.toString()
+        if (target.isBlank()) return
+        probed = target
         found = null
-        attemptJob { found = io { core.jellyfinProbe(address) } }
+        attemptJob { found = io { core.jellyfinProbe(target) } }
     }
     fun signIn() {
         val server = found ?: return probe()
-        if (username.isBlank()) {
+        val user = username.text.toString()
+        val secret = password.text.toString()
+        if (user.isBlank()) {
             error = "Enter your username"
             return
         }
         attemptJob {
             add(server) {
-                core.jellyfinSignIn(server, username, password)
+                core.jellyfinSignIn(server, user, secret)
                 true
             }
         }
@@ -146,7 +168,7 @@ fun AddServerScreen(onBack: (() -> Unit)?, takeFocus: Boolean, onAdded: (name: S
             code = qc.code
             busy = false
             do {
-                delay(QUICK_CONNECT_POLL_MS)
+                delay(QUICK_CONNECT_POLL)
             } while (!add(server) { core.jellyfinQuickConnectPoll(server, qc.secret) })
         }
     }
@@ -177,13 +199,6 @@ fun AddServerScreen(onBack: (() -> Unit)?, takeFocus: Boolean, onAdded: (name: S
         val addressField: @Composable () -> Unit = {
             Field(
                 address,
-                {
-                    address = it
-                    job?.cancel()
-                    found = null
-                    code = null
-                    busy = false
-                },
                 "Server address",
                 KeyboardType.Uri,
                 ImeAction.Go,
@@ -196,7 +211,7 @@ fun AddServerScreen(onBack: (() -> Unit)?, takeFocus: Boolean, onAdded: (name: S
         if (touch) {
             addressField()
             if (found == null)
-                PrimaryButton(if (busy) "Connecting…" else "Connect", address.isNotBlank() && !busy, ::probe)
+                PrimaryButton(if (busy) "Connecting…" else "Connect", address.text.isNotBlank() && !busy, ::probe)
         } else
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 addressField()
@@ -215,7 +230,6 @@ fun AddServerScreen(onBack: (() -> Unit)?, takeFocus: Boolean, onAdded: (name: S
             )
             Field(
                 username,
-                { username = it },
                 "Username",
                 KeyboardType.Text,
                 ImeAction.Next,
@@ -225,7 +239,6 @@ fun AddServerScreen(onBack: (() -> Unit)?, takeFocus: Boolean, onAdded: (name: S
             )
             Field(
                 password,
-                { password = it },
                 "Password",
                 KeyboardType.Password,
                 ImeAction.Done,
@@ -235,7 +248,7 @@ fun AddServerScreen(onBack: (() -> Unit)?, takeFocus: Boolean, onAdded: (name: S
                 height = fieldHeight,
             )
             if (touch) {
-                PrimaryButton(if (busy) "Connecting…" else "Sign in", username.isNotBlank() && !busy, ::signIn)
+                PrimaryButton(if (busy) "Connecting…" else "Sign in", username.text.isNotBlank() && !busy, ::signIn)
                 ActionButton("Use Quick Connect", ::quickConnect, Modifier.fillMaxWidth(), !busy)
             } else
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -259,8 +272,7 @@ fun AddServerScreen(onBack: (() -> Unit)?, takeFocus: Boolean, onAdded: (name: S
 
 @Composable
 fun Field(
-    value: String,
-    onChange: (String) -> Unit,
+    state: TextFieldState,
     hint: String,
     type: KeyboardType,
     ime: ImeAction,
@@ -269,36 +281,54 @@ fun Field(
     password: Boolean = false,
     height: Dp = 44.dp,
     readOnly: Boolean = false,
+    inputTransformation: InputTransformation? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
-    BasicTextField(
-        value = value,
-        onValueChange = onChange,
-        readOnly = readOnly,
-        singleLine = true,
-        textStyle = TextStyle(fontSize = 16.sp, color = Palette.text),
-        cursorBrush = SolidColor(Palette.text),
-        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(keyboardType = type, imeAction = ime, autoCorrectEnabled = false),
-        keyboardActions = KeyboardActions(onAny = { onIme() }),
-        modifier = modifier.widthIn(max = FORM_WIDTH).fillMaxWidth().onFocusChanged { focused = it.isFocused },
-        decorationBox = { field ->
-            Box(
-                Modifier.height(height)
-                    .background(Palette.surface, CircleShape)
-                    .border(
-                        BorderStroke(if (focused) 2.dp else 1.dp, if (focused) Palette.text else Palette.outline),
-                        CircleShape,
-                    )
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (value.isEmpty())
-                    Text(hint, fontSize = 16.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                field()
-            }
-        },
-    )
+    val style = TextStyle(fontSize = 16.sp, color = Palette.text)
+    val cursor = SolidColor(Palette.text)
+    val keyboard = KeyboardOptions(keyboardType = type, imeAction = ime, autoCorrectEnabled = false)
+    val action = KeyboardActionHandler { onIme() }
+    val fieldModifier = modifier.widthIn(max = FORM_WIDTH).fillMaxWidth().onFocusChanged { focused = it.isFocused }
+    val decorator = TextFieldDecorator { field ->
+        Box(
+            Modifier.height(height)
+                .background(Palette.surface, CircleShape)
+                .border(
+                    BorderStroke(if (focused) 2.dp else 1.dp, if (focused) Palette.text else Palette.outline),
+                    CircleShape,
+                )
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (state.text.isEmpty())
+                Text(hint, fontSize = 16.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            field()
+        }
+    }
+    if (password)
+        BasicSecureTextField(
+            state,
+            fieldModifier,
+            textStyle = style,
+            keyboardOptions = keyboard,
+            onKeyboardAction = action,
+            cursorBrush = cursor,
+            decorator = decorator,
+            textObfuscationMode = TextObfuscationMode.Hidden,
+        )
+    else
+        BasicTextField(
+            state,
+            fieldModifier,
+            readOnly = readOnly,
+            inputTransformation = inputTransformation,
+            textStyle = style,
+            keyboardOptions = keyboard,
+            onKeyboardAction = action,
+            lineLimits = TextFieldLineLimits.SingleLine,
+            cursorBrush = cursor,
+            decorator = decorator,
+        )
 }
 
 @Composable

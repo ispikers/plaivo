@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import java.util.Date
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 
 @Composable
@@ -19,7 +20,7 @@ fun rememberClockText(): String {
     LaunchedEffect(Unit) {
         while (true) {
             now = System.currentTimeMillis()
-            delay(MINUTE_MS - now % MINUTE_MS)
+            delay((MINUTE_MS - now % MINUTE_MS).milliseconds)
         }
     }
     return remember(format, now) { format.format(Date(now)) }

@@ -59,6 +59,7 @@ import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -70,16 +71,14 @@ import uniffi.plaivo_ffi.ItemKind
 import uniffi.plaivo_ffi.Row as MediaRow
 import uniffi.plaivo_ffi.ServerInfo
 
-private const val SPOTLIGHT_DEBOUNCE_MS = 150L
+private val SPOTLIGHT_DEBOUNCE = 150.milliseconds
 private const val CROSSFADE_MS = 280
 
-@OptIn(ExperimentalFoundationApi::class)
 private val keepScroll =
     object : BringIntoViewSpec {
         override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = 0f
     }
 
-@OptIn(ExperimentalFoundationApi::class)
 private val centerFocused =
     object : BringIntoViewSpec {
         override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) =
@@ -246,7 +245,7 @@ fun Spotlight(
     var backdrop by remember { mutableStateOf(focused?.backdrop) }
     val context = LocalPlatformContext.current
     LaunchedEffect(focused) {
-        delay(SPOTLIGHT_DEBOUNCE_MS)
+        delay(SPOTLIGHT_DEBOUNCE)
         val card = focused
         shown = card
         val url = card?.backdrop
@@ -390,11 +389,12 @@ internal fun Rails(
     val top = rows.firstOrNull()?.id
     LaunchedEffect(top) { if (rows.getOrNull(1)?.id == active) list.scrollToItem(0) }
     val rowKeys = remember(rows) { rows.map { it.id } }
-    val (trackRow, restoreRow) = keepFocus(rowKeys, restoreFrom = enterFromSide)
+    val rowFocus = keepFocus(rowKeys, restoreFrom = enterFromSide)
+    val trackRow = rowFocus.tracked
     CompositionLocalProvider(LocalBringIntoViewSpec provides keepScroll) {
         LazyColumn(
             state = list,
-            modifier = modifier.testTag("rails").then(restoreRow),
+            modifier = modifier.testTag("rails").then(rowFocus.restore),
             contentPadding = PaddingValues(top = 12.dp, bottom = 400.dp),
             userScrollEnabled = false,
         ) {

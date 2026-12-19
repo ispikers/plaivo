@@ -63,6 +63,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import kotlin.math.floor
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -158,8 +159,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private const val POLL_MS = 2000L
-private const val RETRY_MS = 3000L
+private val POLL = 2.seconds
+private val RETRY = 3.seconds
 private const val REDISCOVER_MS = 10 * 60 * 1000L
 
 @Composable
@@ -180,7 +181,7 @@ private fun SignInScreen(onJellyfin: () -> Unit, onBack: (() -> Unit)?, onDone: 
                             io { core.startSignIn(withCode = !touch) }
                         } catch (e: PlaivoException) {
                             problem = e.message
-                            delay(RETRY_MS)
+                            delay(RETRY)
                             continue
                         }
                     pin = next
@@ -199,7 +200,7 @@ private fun SignInScreen(onJellyfin: () -> Unit, onBack: (() -> Unit)?, onDone: 
                         awaitCancellation()
                     }
                 }
-                delay(POLL_MS)
+                delay(POLL)
             }
         }
     }
@@ -483,8 +484,8 @@ private fun Shell(
                                             )
                                         else Message("Loading…")
                                     },
-                                ) {
-                                    library = it
+                                ) { opened ->
+                                    library = opened
                                 }
                         PhoneTab.Watchlist -> WatchlistScreen(open)
                         PhoneTab.Downloads -> DownloadsScreen(play)

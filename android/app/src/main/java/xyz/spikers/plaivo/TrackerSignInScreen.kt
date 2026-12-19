@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.tv.material3.Text
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import uniffi.plaivo_ffi.PlaivoException
 import uniffi.plaivo_ffi.Service
@@ -64,7 +65,7 @@ fun TrackerSignInScreen(service: Service, onClose: () -> Unit) {
         var interval = s.intervalSecs.toLong()
         val expires = SystemClock.elapsedRealtime() + s.expiresInSecs.toLong() * 1000
         while (SystemClock.elapsedRealtime() < expires) {
-            delay(interval * 1000)
+            delay(interval.seconds)
             when (val r = io { s.session.poll() }) {
                 is TrackerPoll.Pending -> interval = r.intervalSecs.toLong()
                 is TrackerPoll.Done -> {
@@ -91,10 +92,7 @@ fun TrackerSignInScreen(service: Service, onClose: () -> Unit) {
         if (touch) {
             SignInCode(s, Modifier.fillMaxWidth())
             if (s != null)
-                ActionButton(
-                    "Open in browser",
-                    { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, s.url.toUri())) } },
-                )
+                ActionButton("Open in browser", { context.openInBrowser(Intent(Intent.ACTION_VIEW, s.url.toUri())) })
             SignInQr(s)
         } else
             Row(horizontalArrangement = Arrangement.spacedBy(56.dp), verticalAlignment = Alignment.CenterVertically) {

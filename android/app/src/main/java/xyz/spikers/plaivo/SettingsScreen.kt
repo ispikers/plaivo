@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface as TouchSurface
 import androidx.compose.runtime.Composable
@@ -39,9 +40,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -75,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.LocalTextStyle
 import androidx.tv.material3.Text
 import coil3.SingletonImageLoader
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -224,7 +228,7 @@ private val SkipMode.label
     get() = skipModeLabel(this)
 
 private fun ruleTargets(ids: List<String>, libraries: List<Section>) =
-    ids.map { id -> libraries.firstOrNull { it.id == id }?.title ?: "Missing library" }.joinToString()
+    ids.joinToString { id -> libraries.firstOrNull { it.id == id }?.title ?: "Missing library" }
 
 private fun ruleDetail(r: LanguageRule) =
     listOfNotNull(
@@ -519,19 +523,15 @@ fun SettingsScreen(
                     Radio(custom)
                 }
                 if (custom) {
-                    var url by remember { mutableStateOf(settings.watchRelay) }
-                    Field(
-                        url,
-                        { v ->
-                            url = v
-                            onEdit { it.copy(watchRelay = v.trim()) }
-                        },
-                        "https://relay.example.com",
-                        KeyboardType.Uri,
-                        ImeAction.Done,
-                        close,
-                    )
-                    if (url.isNotBlank() && !validRelay(url))
+                    val url = remember { TextFieldState(settings.watchRelay) }
+                    val edit by rememberUpdatedState(onEdit)
+                    LaunchedEffect(url) {
+                        snapshotFlow { url.text.trim().toString() }
+                            .drop(1)
+                            .collect { v -> edit { it.copy(watchRelay = v) } }
+                    }
+                    Field(url, "https://relay.example.com", KeyboardType.Uri, ImeAction.Done, close)
+                    if (url.text.isNotBlank() && !validRelay(url.text.toString()))
                         Note("That address isn't valid. It needs to start with http:// or https://")
                 }
             }

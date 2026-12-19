@@ -31,8 +31,8 @@ class SessionPlayer(private val activity: PlayerActivity) : ForwardingSimpleBase
         val state = super.getState()
         val commands = Player.Commands.Builder()
         FORWARDED.forEach { commands.addIf(it, state.availableCommands.contains(it)) }
-        commands.addIf(Player.COMMAND_SEEK_TO_NEXT, activity.neighbor(1) != null)
-        commands.addIf(Player.COMMAND_SEEK_TO_PREVIOUS, activity.neighbor(-1) != null)
+        commands.addIf(COMMAND_SEEK_TO_NEXT, activity.neighbor(1) != null)
+        commands.addIf(COMMAND_SEEK_TO_PREVIOUS, activity.neighbor(-1) != null)
         return state
             .buildUpon()
             .setAvailableCommands(commands.build())
@@ -47,10 +47,10 @@ class SessionPlayer(private val activity: PlayerActivity) : ForwardingSimpleBase
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int) = done {
         when (seekCommand) {
-            Player.COMMAND_SEEK_TO_NEXT -> activity.playNeighbor(1)
-            Player.COMMAND_SEEK_TO_PREVIOUS -> activity.playNeighbor(-1)
-            Player.COMMAND_SEEK_BACK -> activity.seekBy(-step)
-            Player.COMMAND_SEEK_FORWARD -> activity.seekBy(step)
+            COMMAND_SEEK_TO_NEXT -> activity.playNeighbor(1)
+            COMMAND_SEEK_TO_PREVIOUS -> activity.playNeighbor(-1)
+            COMMAND_SEEK_BACK -> activity.seekBy(-step)
+            COMMAND_SEEK_FORWARD -> activity.seekBy(step)
             else -> activity.jumpTo(positionMs.coerceAtLeast(0))
         }
     }

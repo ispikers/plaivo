@@ -1,7 +1,10 @@
 package xyz.spikers.plaivo
 
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -100,6 +103,14 @@ private fun customTab(url: String) =
     Intent(Intent.ACTION_VIEW, url.toUri())
         .putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
 
+fun Context.openInBrowser(intent: Intent) {
+    try {
+        startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(this, "No browser is installed", Toast.LENGTH_LONG).show()
+    }
+}
+
 @Composable
 fun TouchSignIn(pin: Pin?, problem: String?, onJellyfin: () -> Unit) {
     val context = LocalContext.current
@@ -109,9 +120,7 @@ fun TouchSignIn(pin: Pin?, problem: String?, onJellyfin: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text("Sign in to Plex", style = MaterialTheme.typography.headlineMedium, color = Palette.text)
-        PrimaryButton("Sign in with browser", pin != null) {
-            pin?.let { runCatching { context.startActivity(customTab(it.url)) } }
-        }
+        PrimaryButton("Sign in with browser", pin != null) { pin?.let { context.openInBrowser(customTab(it.url)) } }
         Spacer(Modifier.height(8.dp))
         Text("Or scan with another phone's camera", color = Palette.muted)
         if (pin != null) QrCode(pin.qrSize.toInt(), pin.qr, Modifier.size(200.dp))
