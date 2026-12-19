@@ -980,16 +980,22 @@ static STARTED: Mutex<String> = Mutex::new(String::new());
 fn progress_path(started: &str, key: &str, state: PlayState) -> &'static str {
     match state {
         PlayState::Stopped => "/Sessions/Playing/Stopped",
-        PlayState::Playing | PlayState::Paused if started != key => "/Sessions/Playing",
-        PlayState::Playing | PlayState::Paused => "/Sessions/Playing/Progress",
+        PlayState::Playing | PlayState::Paused | PlayState::Buffering if started != key => {
+            "/Sessions/Playing"
+        }
+        PlayState::Playing | PlayState::Paused | PlayState::Buffering => {
+            "/Sessions/Playing/Progress"
+        }
     }
 }
 
 fn record_progress(started: &mut String, key: &str, state: PlayState, sent: bool) {
     match state {
         PlayState::Stopped if started == key => started.clear(),
-        PlayState::Playing | PlayState::Paused if sent => key.clone_into(started),
-        PlayState::Stopped | PlayState::Playing | PlayState::Paused => {}
+        PlayState::Playing | PlayState::Paused | PlayState::Buffering if sent => {
+            key.clone_into(started);
+        }
+        PlayState::Stopped | PlayState::Playing | PlayState::Paused | PlayState::Buffering => {}
     }
 }
 
@@ -1762,17 +1768,24 @@ mod tests {
             (body["PlayMethod"].as_str(), body["PlaySessionId"].as_str()),
             (Some("Transcode"), Some("plaivo-1f"))
         );
+        let body = progress_body("abc", PlayState::Buffering, 0, None);
+        assert_eq!(body["IsPaused"].as_bool(), Some(false));
     }
 
     #[test]
     fn progress_starts_once_per_item() {
-        use PlayState::{Paused, Playing, Stopped};
+        use PlayState::{Buffering, Paused, Playing, Stopped};
         fn report(started: &mut String, key: &str, state: PlayState, sent: bool) -> &'static str {
             let path = progress_path(started, key, state);
             record_progress(started, key, state, sent);
             path
         }
         let s = &mut String::new();
+        assert_eq!(report(s, "x3", Buffering, true), "/Sessions/Playing");
+        assert_eq!(
+            report(s, "x3", Buffering, true),
+            "/Sessions/Playing/Progress"
+        );
         assert_eq!(report(s, "x1", Playing, false), "/Sessions/Playing");
         assert_eq!(report(s, "x1", Playing, true), "/Sessions/Playing");
         assert_eq!(report(s, "x1", Paused, true), "/Sessions/Playing/Progress");

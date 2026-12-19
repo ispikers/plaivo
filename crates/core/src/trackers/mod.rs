@@ -185,6 +185,7 @@ pub struct Media {
 pub enum PlayState {
     Playing,
     Paused,
+    Buffering,
     Stopped,
 }
 
@@ -193,6 +194,7 @@ impl PlayState {
         match self {
             Self::Playing => "playing",
             Self::Paused => "paused",
+            Self::Buffering => "buffering",
             Self::Stopped => "stopped",
         }
     }
@@ -999,8 +1001,14 @@ mod tests {
             .is_none()
         );
         assert_eq!(
-            [PlayState::Playing, PlayState::Paused, PlayState::Stopped].map(PlayState::as_str),
-            ["playing", "paused", "stopped"]
+            [
+                PlayState::Playing,
+                PlayState::Paused,
+                PlayState::Buffering,
+                PlayState::Stopped
+            ]
+            .map(PlayState::as_str),
+            ["playing", "paused", "buffering", "stopped"]
         );
     }
 
@@ -1047,11 +1055,13 @@ mod tests {
         let mut s = Session::new(episode());
         let step = |s: &mut Session, st, pct| s.step(st, pct, true);
         assert!(step(&mut s, PlayState::Paused, 1.0).is_empty());
+        assert!(step(&mut s, PlayState::Buffering, 1.0).is_empty());
         assert_eq!(
             step(&mut s, PlayState::Playing, 1.0),
             vec![Action::Trakt(trakt::Action::Start, 1.0)]
         );
         assert!(step(&mut s, PlayState::Playing, 2.0).is_empty());
+        assert!(step(&mut s, PlayState::Buffering, 2.0).is_empty());
         assert_eq!(
             step(&mut s, PlayState::Paused, 3.0),
             vec![Action::Trakt(trakt::Action::Pause, 3.0)]

@@ -401,6 +401,7 @@ pub struct SignIn {
 pub enum PlayState {
     Playing,
     Paused,
+    Buffering,
     Stopped,
 }
 
@@ -1996,23 +1997,33 @@ impl Plaivo {
         time_ms: u64,
         duration_ms: u64,
         transcode_session: Option<String>,
-    ) {
+    ) -> Option<String> {
         self.scrobble(&server_id, &key, state, time_ms, duration_ms);
-        let synced = self.server(&server_id).is_ok_and(|srv| {
-            srv.timeline(
-                &self.client,
+        let timeline = self
+            .server(&server_id)
+            .map_or(plex::Timeline::Unsent, |srv| {
+                srv.timeline(
+                    &self.client,
+                    &key,
+                    state,
+                    time_ms,
+                    duration_ms,
+                    transcode_session.as_deref(),
+                )
+            });
+        if let Some(d) = self.downloads.get()
+            && d.local(&server_id, &key).is_some()
+        {
+            d.record_progress(
+                &server_id,
                 &key,
                 state,
                 time_ms,
                 duration_ms,
-                transcode_session.as_deref(),
-            )
-        });
-        if let Some(d) = self.downloads.get()
-            && d.local(&server_id, &key).is_some()
-        {
-            d.record_progress(&server_id, &key, state, time_ms, duration_ms, synced);
+                timeline.is_sent(),
+            );
         }
+        timeline.into_termination()
     }
 
     pub fn tracker_status(&self, service: Service) -> Status {

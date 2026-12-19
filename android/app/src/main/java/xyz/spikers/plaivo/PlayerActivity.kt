@@ -52,6 +52,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.plaivo_ffi.Card as MediaCard
 import uniffi.plaivo_ffi.LanguagePrefs
 import uniffi.plaivo_ffi.LanguageRule
@@ -164,6 +165,7 @@ class PlayerActivity : ComponentActivity() {
     private var fellBack = false
     private var loading: Job? = null
     private var lastReport: Job? = null
+    private var reported: PlayState? = null
     private var ended: Playback? = null
     private val audioCodecs by lazy {
         val dolby =
@@ -220,7 +222,7 @@ class PlayerActivity : ComponentActivity() {
         exo.addListener(
             object : Player.Listener {
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                    report(if (playWhenReady) PlayState.PLAYING else PlayState.PAUSED)
+                    reportChange()
                     val stopped = wasPlaying && !playWhenReady
                     wasPlaying = playWhenReady
                     if (playWhenReady) interrupted = false
@@ -253,6 +255,7 @@ class PlayerActivity : ComponentActivity() {
 
                 override fun onPlaybackStateChanged(state: Int) {
                     feedWatch(force = true)
+                    reportChange()
                     if (state != Player.STATE_ENDED || advancing) return
                     if (SleepTimer.mode == Sleep.EpisodeEnd) return sleep()
                     if (watching()) return
@@ -301,7 +304,9 @@ class PlayerActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
                     delay(10_000.milliseconds)
-                    if (exo.isPlaying && lastReport?.isActive != true) report(PlayState.PLAYING)
+                    if (lastReport?.isActive != true) {
+                        report(playState())
+                    }
                 }
             }
         }
@@ -353,6 +358,7 @@ class PlayerActivity : ComponentActivity() {
                     }
                 }
                 playback = p
+                reported = null
                 quality = p.qualityKbps.toInt()
                 if (!same) manualTracks = false
                 requestedTracks = tracks.takeIf { manualTracks }
@@ -377,7 +383,7 @@ class PlayerActivity : ComponentActivity() {
                 firstFrame = false
                 exo.setMediaItem(mediaItem(p), startAt ?: p.startMs.toLong())
                 exo.prepare()
-                if (exo.playWhenReady) report(PlayState.PLAYING) else if (started()) exo.playWhenReady = true
+                if (exo.playWhenReady) reportChange() else if (started()) exo.playWhenReady = true
                 Watch.loaded(p.server, p.key, p.durationMs.toLong())
                 val show = p.showKey
                 if (show == null) {
@@ -813,12 +819,32 @@ class PlayerActivity : ComponentActivity() {
             .also { stopReport = it }
     }
 
+    private fun playState() =
+        when {
+            !exo.playWhenReady || exo.playbackState == Player.STATE_ENDED -> PlayState.PAUSED
+            exo.playbackState == Player.STATE_READY -> PlayState.PLAYING
+            else -> PlayState.BUFFERING
+        }
+
+    private fun reportChange() {
+        val state = playState()
+        if (state != reported) report(state)
+    }
+
     private fun report(state: PlayState) {
         val p = playback ?: return
         if (p === ended) return
         val time = exo.currentPosition.coerceAtLeast(0).toULong()
+        reported = state
         lastReport =
-            background.launch(reports) { core.report(p.server, p.key, state, time, p.durationMs, p.transcodeSession) }
+            lifecycleScope.launch {
+                val terminated =
+                    withContext(reports) { core.report(p.server, p.key, state, time, p.durationMs, p.transcodeSession) }
+                        ?: return@launch
+                if (playback !== p || ended === p) return@launch
+                Toast.makeText(this@PlayerActivity, terminated, Toast.LENGTH_LONG).show()
+                finish()
+            }
     }
 
     private fun mediaItem(p: Playback): MediaItem {

@@ -2,7 +2,7 @@ use crate::app::{Card, Choice, Nav, Page, Plaivo, card_for, first, join};
 use crate::downloads::Local;
 use crate::plex::{
     self, Ctx, Item, ItemKind, MarkerKind, Media, Picks, Quality, Server, SkipLabels, Source,
-    Transcode, resolve_playable,
+    Timeline, Transcode, resolve_playable,
 };
 use crate::prefs::{self, LanguagePrefs, LanguageRule, TrackInfo};
 use crate::settings::{
@@ -25,6 +25,7 @@ const CONTROLS_FOR: Duration = Duration::from_secs(3);
 const HINT_FOR: Duration = Duration::from_millis(1200);
 pub const WATCH_HINT_FOR: Duration = Duration::from_secs(4);
 const QUIT_REPORT_WAIT: Duration = Duration::from_secs(2);
+const REPORT_EVERY: Duration = Duration::from_secs(10);
 const HOME_REFRESH: Duration = Duration::from_secs(120);
 const CACHE_RENDER: Duration = Duration::from_millis(250);
 const ENDS_DRIFT: Duration = Duration::from_secs(2);
@@ -187,6 +188,8 @@ pub struct Player {
     local: bool,
     pub paused: bool,
     last_report: Option<Instant>,
+    reported: Option<PlayState>,
+    session_released: bool,
     stop_sent: bool,
     reloads: u64,
     sub_batch: u64,
@@ -222,6 +225,7 @@ pub struct Player {
     pub hint: Option<(Icon, SharedString)>,
     hint_task: Option<Task<()>>,
     clock_task: Option<Task<()>>,
+    report_task: Option<Task<()>>,
     ends: Option<(SystemTime, SharedString)>,
     reports: Reports,
 }
@@ -238,11 +242,13 @@ impl Default for Reports {
 
 impl Reports {
     // One thread, so a playback's reports reach the server in order and "stopped" is always last.
-    fn queue(&self, job: impl FnOnce() + Send + 'static) -> mpsc::Receiver<()> {
+    fn queue<T: Send + 'static>(
+        &self,
+        job: impl FnOnce() -> T + Send + 'static,
+    ) -> mpsc::Receiver<T> {
         let (tx, rx) = mpsc::channel();
         let _ = self.0.send(Box::new(move || {
-            job();
-            let _ = tx.send(());
+            let _ = tx.send(job());
         }));
         rx
     }
@@ -1256,8 +1262,11 @@ impl Plaivo {
         });
         if released.is_some() {
             p.video_ready = false;
+            p.session_released = true;
+            p.reported = None;
             self.mpv(|m| m.command(&["stop"]));
         }
+        self.report_change(cx);
         Self::bg(
             cx,
             move || {
@@ -1275,6 +1284,7 @@ impl Plaivo {
                 let (subs, tracks) = remote_tracks(&srv, &media, transcode.as_ref(), picks);
                 this.adopt_transcode(transcode);
                 let p = &mut this.player;
+                p.session_released = false;
                 p.external_subs = subs;
                 p.pending_sub = tracks.pending_sub;
                 let at = p.time.to_string();
@@ -1645,6 +1655,8 @@ impl Plaivo {
         p.burned_sub = None;
         p.pending_sub = None;
         p.last_report = None;
+        p.reported = None;
+        p.session_released = false;
         p.stop_sent = false;
         p.reloads += 1;
         p.tracker = None;
@@ -1679,6 +1691,25 @@ impl Plaivo {
         self.trim_images(true, cx);
         self.sync_shader(cx);
         self.wake_controls(cx);
+        self.player.report_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(wait) = this.update(cx, |this, cx| {
+                    let due = this
+                        .player
+                        .last_report
+                        .map_or(Duration::ZERO, |r| REPORT_EVERY.saturating_sub(r.elapsed()));
+                    if due.is_zero() {
+                        this.report(this.play_state(), cx);
+                        REPORT_EVERY
+                    } else {
+                        due
+                    }
+                }) else {
+                    break;
+                };
+                cx.background_executor().timer(wait).await;
+            }
+        }));
         Ok(())
     }
 
@@ -1787,28 +1818,55 @@ impl Plaivo {
         self.player.active
     }
 
+    fn play_state(&self) -> PlayState {
+        if self.player.paused {
+            PlayState::Paused
+        } else if self.player.buffering {
+            PlayState::Buffering
+        } else {
+            PlayState::Playing
+        }
+    }
+
+    fn report_change(&mut self, cx: &mut Context<Self>) {
+        let state = self.play_state();
+        if self.player.reported != Some(state) {
+            self.report(state, cx);
+        }
+    }
+
     fn report(&mut self, state: PlayState, cx: &mut Context<Self>) -> bool {
         let refresh = state == PlayState::Stopped || (self.player.mini && self.home_stale());
         let Some(job) = self.report_job(state, true) else {
             return false;
         };
-        let sent = self.player.reports.queue(job);
-        if !refresh {
-            return false;
+        let (tx, sent) = futures::channel::oneshot::channel();
+        self.player.reports.queue(move || {
+            let _ = tx.send(job());
+        });
+        if refresh {
+            self.player.home_refreshed = Some(Instant::now());
         }
-        self.player.home_refreshed = Some(Instant::now());
         let stopped = state == PlayState::Stopped;
-        Self::bg(
-            cx,
-            move || sent.recv().ok(),
-            move |this, _, cx| {
-                this.load_home(cx);
-                if stopped {
-                    this.reload_detail(cx);
+        let play_gen = self.player.play_gen;
+        cx.spawn(async move |this, cx| {
+            let terminated = sent.await.ok().flatten();
+            this.update(cx, |this, cx| {
+                if let Some(msg) = terminated.filter(|_| this.player.play_gen == play_gen) {
+                    this.stop_playback(cx);
+                    this.toast(msg, cx);
+                } else if refresh {
+                    this.load_home(cx);
+                    if stopped {
+                        this.reload_detail(cx);
+                    }
+                    cx.notify();
                 }
-            },
-        );
-        true
+            })
+            .ok();
+        })
+        .detach();
+        refresh
     }
 
     // Quit can't wait on a dead server: local files skip the network, streams get a short grace period.
@@ -1827,14 +1885,19 @@ impl Plaivo {
         &mut self,
         state: PlayState,
         network: bool,
-    ) -> Option<impl FnOnce() + Send + 'static> {
+    ) -> Option<impl FnOnce() -> Option<String> + Send + 'static> {
         let srv = self.player.server.clone()?;
-        if !self.playing() || self.player.key.is_empty() || self.player.stop_sent {
+        if !self.playing()
+            || self.player.key.is_empty()
+            || self.player.stop_sent
+            || (self.player.session_released && state != PlayState::Stopped)
+        {
             return None;
         }
         let c = self.client.clone();
         let p = &mut self.player;
         p.last_report = Some(Instant::now());
+        p.reported = Some(state);
         p.stop_sent = state == PlayState::Stopped;
         let offline = self.downloads.clone().filter(|_| p.local);
         let (key, t, d, session) = (
@@ -1847,10 +1910,15 @@ impl Plaivo {
             self.services.trackers.on_progress(m, state, t, d);
         }
         Some(move || {
-            let synced = network && srv.timeline(&c, &key, state, t, d, session.as_deref());
+            let timeline = if network {
+                srv.timeline(&c, &key, state, t, d, session.as_deref())
+            } else {
+                Timeline::Unsent
+            };
             if let Some(downloads) = offline {
-                downloads.record_progress(&srv.id, &key, state, t, d, synced);
+                downloads.record_progress(&srv.id, &key, state, t, d, timeline.is_sent());
             }
+            timeline.into_termination()
         })
     }
 
@@ -1870,18 +1938,6 @@ impl Plaivo {
                 self.player.time = t;
                 if self.player.mini && t as u64 != second {
                     cx.emit(crate::ui::shell::MiniTick);
-                }
-                if self
-                    .player
-                    .last_report
-                    .is_none_or(|r| r.elapsed() > Duration::from_secs(10))
-                {
-                    let state = if self.player.paused {
-                        PlayState::Paused
-                    } else {
-                        PlayState::Playing
-                    };
-                    self.report(state, cx);
                 }
                 self.watch_feed(false);
                 if (t - self.player.session_synced).abs() >= SESSION_SYNC_SECS {
@@ -1920,14 +1976,7 @@ impl Plaivo {
             }
             mpv::Event::Pause(p) => {
                 self.player.paused = p;
-                self.report(
-                    if p {
-                        PlayState::Paused
-                    } else {
-                        PlayState::Playing
-                    },
-                    cx,
-                );
+                self.report_change(cx);
                 self.watch_feed(true);
                 self.sync_session();
                 if !p {
@@ -1937,6 +1986,7 @@ impl Plaivo {
             }
             mpv::Event::Buffering(b) => {
                 self.player.buffering = b;
+                self.report_change(cx);
                 self.watch_feed(true);
                 true
             }
@@ -1964,6 +2014,7 @@ impl Plaivo {
                 if self.player.subs_pending == 0 {
                     self.subs_ready();
                 }
+                self.report_change(cx);
                 true
             }
             mpv::Event::CommandDone(batch) => {
@@ -2158,6 +2209,7 @@ impl Plaivo {
         p.mini = false;
         p.panel = None;
         p.hide_task = None;
+        p.report_task = None;
         p.queue.clear();
         p.queue_show = Default::default();
         if let Some(mpv) = &p.mpv {

@@ -111,6 +111,47 @@ struct Envelope<T: Default> {
     media_container: T,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Timeline {
+    Unsent,
+    Sent,
+    Terminated(String),
+}
+
+impl Timeline {
+    pub fn is_sent(&self) -> bool {
+        match self {
+            Self::Sent | Self::Terminated(_) => true,
+            Self::Unsent => false,
+        }
+    }
+
+    pub fn into_termination(self) -> Option<String> {
+        match self {
+            Self::Terminated(text) => Some(text),
+            Self::Unsent | Self::Sent => None,
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Termination {
+    termination_code: Option<serde_json::Value>,
+    termination_text: String,
+}
+
+fn termination(body: &[u8]) -> Option<String> {
+    let t = serde_json::from_slice::<Envelope<Termination>>(body)
+        .ok()?
+        .media_container;
+    if !t.termination_text.is_empty() {
+        return Some(t.termination_text);
+    }
+    t.termination_code
+        .map(|_| "The server owner stopped this playback.".into())
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Container {
@@ -2469,30 +2510,41 @@ impl Server {
         time_ms: u64,
         duration_ms: u64,
         transcode_session: Option<&str>,
-    ) -> bool {
+    ) -> Timeline {
         if self.is_jellyfin() {
-            return jellyfin::timeline(self, c, key, state, time_ms, transcode_session);
+            return if jellyfin::timeline(self, c, key, state, time_ms, transcode_session) {
+                Timeline::Sent
+            } else {
+                Timeline::Unsent
+            };
         }
         if self.id == DISCOVER_ID {
-            return false;
+            return Timeline::Unsent;
         }
         let state = state.as_str();
         let url = format!(
             "{}/:/timeline?ratingKey={key}&key=%2Flibrary%2Fmetadata%2F{key}&state={state}&time={time_ms}&duration={duration_ms}",
             self.uri
         );
-        match c.get(&url, Some(&self.token)).call().map(drain) {
-            Ok(()) => {
+        match c
+            .get(&url, Some(&self.token))
+            .call()
+            .and_then(|mut r| r.body_mut().read_to_vec())
+        {
+            Ok(body) => {
                 log::debug!(
                     "{} timeline {state} {key} at {}s",
                     self.name,
                     time_ms / 1000
                 );
-                true
+                termination(&body).map_or(Timeline::Sent, |text| {
+                    log::info!("{} terminated playback of {key}: {text}", self.name);
+                    Timeline::Terminated(text)
+                })
             }
             Err(e) => {
                 log::warn!("{} timeline {state} for {key} failed: {e}", self.name);
-                false
+                Timeline::Unsent
             }
         }
     }
@@ -2840,6 +2892,17 @@ pub fn channel_layout(channels: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timeline_reply_carries_owner_termination() {
+        let stopped =
+            br#"{"MediaContainer":{"size":0,"terminationCode":2006,"terminationText":"Bedtime"}}"#;
+        assert_eq!(termination(stopped).as_deref(), Some("Bedtime"));
+        let silent = br#"{"MediaContainer":{"size":0,"terminationCode":2006}}"#;
+        assert!(termination(silent).is_some());
+        assert_eq!(termination(br#"{"MediaContainer":{"size":0}}"#), None);
+        assert_eq!(termination(b""), None);
+    }
 
     #[test]
     fn card_text_lines_skip_missing_parts() {
