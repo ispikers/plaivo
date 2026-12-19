@@ -106,6 +106,7 @@ private const val HOLD_EVERY = 5
 private const val HINT_MS = 1200L
 private const val SLEEP_WARNING_S = 30
 const val MINUTE_MS = 60_000L
+private const val ENDS_DRIFT_MS = 2_000L
 
 private enum class Panel(val title: String, val parent: Panel? = null) {
     Settings("Playback settings"),
@@ -135,6 +136,7 @@ fun PlayerScreen(player: PlayerActivity) {
     var duration by remember { mutableLongStateOf(0L) }
     var paused by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var ends by remember { mutableLongStateOf(0L) }
     var controls by remember { mutableStateOf(true) }
     var lastInput by remember { mutableLongStateOf(0L) }
     var panel by remember { mutableStateOf<Panel?>(null) }
@@ -160,6 +162,8 @@ fun PlayerScreen(player: PlayerActivity) {
             buffered = exo.bufferedPosition.coerceAtLeast(0)
             duration = exo.duration.takeIf { it > 0 } ?: (player.playback?.durationMs?.toLong() ?: 0L)
             paused = !exo.playWhenReady
+            val endsAt = System.currentTimeMillis() + ((duration - position) / player.speed).toLong()
+            if (abs(endsAt - ends) > ENDS_DRIFT_MS) ends = endsAt
             player.feedWatch()
             val sleepLeft = SleepTimer.leftMs()
             if (sleepLeft != null && sleepLeft <= 0) {
@@ -590,7 +594,7 @@ fun PlayerScreen(player: PlayerActivity) {
                                 Control(Glyph.SkipNext, "Next episode", enabled = next != null, onClick = playNext)
                         }
                         Control(Glyph.Stop, "Stop") { player.finish() }
-                        val ends = System.currentTimeMillis() + ((duration - position) / player.speed).toLong()
+                        val endsText = remember(ends) { timeFormat.format(Date(ends)) }
                         val sleeps =
                             remember(SleepTimer.mode) {
                                 when (SleepTimer.mode) {
@@ -603,7 +607,7 @@ fun PlayerScreen(player: PlayerActivity) {
                                 }
                             }
                         Text(
-                            listOfNotNull("Ends at ${timeFormat.format(Date(ends))}".takeIf { duration > 0 }, sleeps)
+                            listOfNotNull("Ends at $endsText".takeIf { duration > 0 }, sleeps)
                                 .joinToString(" · "),
                             fontSize = 13.sp,
                             color = white.copy(alpha = 0.7f),
