@@ -79,7 +79,7 @@ impl Plaivo {
             ),
             Category::Playback => format!(
                 "Default quality: {} · Autoplay {}",
-                quality_label(self.settings.quality),
+                plex::quality_label(self.settings.quality, None),
                 if self.settings.autoplay_next {
                     "on"
                 } else {
@@ -263,7 +263,7 @@ impl Plaivo {
                             "quality",
                             Icon::HighQuality,
                             "Default quality",
-                            quality_label(s.quality),
+                            plex::quality_label(s.quality, None),
                         )
                         .on_click(
                             cx.listener(|this, _, _, cx| this.open_picker(Pick::Quality, cx)),
@@ -1058,12 +1058,6 @@ impl Plaivo {
                     .children(toggles),
             )
     }
-}
-
-pub fn quality_label(kbps: u32) -> String {
-    plex::Quality::find(kbps).map_or("Original".into(), |q| {
-        format!("{} · {}", q.label, plex::fmt_bitrate(u64::from(q.kbps)))
-    })
 }
 
 pub fn note(text: &'static str) -> Div {

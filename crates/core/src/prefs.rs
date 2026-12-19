@@ -4,8 +4,8 @@ use crate::settings::library_key;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 const PROFILE: &str = "https://clients.plex.tv/api/v2/user/profile";
@@ -408,19 +408,19 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 static CACHE_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 fn remember(key: &str, p: &LanguagePrefs) {
-    let mut cache = CACHE.lock().unwrap();
+    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
     CACHE_EPOCH.fetch_add(1, Ordering::Relaxed);
     cache.insert(key.to_owned(), Cached::Prefs(p.clone()));
 }
 
 pub fn forget() {
-    let mut cache = CACHE.lock().unwrap();
+    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
     CACHE_EPOCH.fetch_add(1, Ordering::Relaxed);
     cache.clear();
 }
 
 fn store_fetched(key: &str, cached: Cached, epoch: u64) {
-    let mut cache = CACHE.lock().unwrap();
+    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
     if CACHE_EPOCH.load(Ordering::Relaxed) == epoch {
         cache.insert(key.to_owned(), cached);
     }
@@ -442,7 +442,7 @@ pub fn for_server(
         PLEX_KEY
     };
     let epoch = {
-        let cache = CACHE.lock().unwrap();
+        let cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
         match cache.get(key) {
             Some(Cached::Prefs(p)) => return p.clone(),
             Some(Cached::Jellyfin(j)) => return jellyfin_or(j, local),
@@ -474,7 +474,7 @@ pub fn account(
     plex_token: Option<&str>,
     jellyfin: &[Server],
 ) -> R<Option<LanguagePrefs>> {
-    let _writes = WRITES.lock().unwrap();
+    let _writes = WRITES.lock().unwrap_or_else(PoisonError::into_inner);
     Ok(Some(match (plex_token, jellyfin.first()) {
         (Some(token), _) => plex_account(c, token)?,
         (None, Some(srv)) => jellyfin::language_prefs(srv, c)?.into(),
@@ -503,7 +503,7 @@ pub fn save(
     p: &LanguagePrefs,
     generation: u64,
 ) -> R<()> {
-    let mut written = WRITES.lock().unwrap();
+    let mut written = WRITES.lock().unwrap_or_else(PoisonError::into_inner);
     if generation < *written {
         return Ok(());
     }

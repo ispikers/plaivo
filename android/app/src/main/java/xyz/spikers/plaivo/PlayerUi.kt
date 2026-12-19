@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -83,6 +84,8 @@ import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.CaptionStyleCompat
@@ -96,10 +99,16 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.sign
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import uniffi.plaivo_ffi.Card as MediaCard
 import uniffi.plaivo_ffi.Settings
+import uniffi.plaivo_ffi.SkipMarker
 import uniffi.plaivo_ffi.SkipMode
 import uniffi.plaivo_ffi.WatchConnection
+import uniffi.plaivo_ffi.autoSkipNoticeShown
+import uniffi.plaivo_ffi.qualityLabel
+import uniffi.plaivo_ffi.skipButtonShown
+import uniffi.plaivo_ffi.speedLabel
 
 private const val CONTROLS_FOR_MS = 3000L
 private const val HOLD_EVERY = 5
@@ -124,27 +133,27 @@ private enum class Target {
 }
 
 private val white = Color.White
+private val topShade = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.75f), Color.Transparent))
+private val bottomShade = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))
 
 @Composable
 fun PlayerScreen(player: PlayerActivity) {
     val exo = player.exo
     val p = player.playback
-    val context = LocalContext.current
-    val timeFormat = remember(context) { DateFormat.getTimeFormat(context) }
     var position by remember { mutableLongStateOf(0L) }
     var buffered by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var paused by remember { mutableStateOf(false) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var ends by remember { mutableLongStateOf(0L) }
     var controls by remember { mutableStateOf(true) }
     var lastInput by remember { mutableLongStateOf(0L) }
     var panel by remember { mutableStateOf<Panel?>(null) }
+    var from by remember { mutableStateOf<Panel?>(null) }
     var target by remember { mutableStateOf<Target?>(Target.Play) }
     var stranded by remember { mutableStateOf(false) }
     var swallow by remember { mutableStateOf<Key?>(null) }
     var hint by remember { mutableStateOf<Pair<Glyph, String>?>(null) }
-    var upNext by remember { mutableStateOf<Double?>(null) }
+    var upNext by remember { mutableStateOf<Int?>(null) }
     var sleepIn by remember { mutableStateOf<Int?>(null) }
     var scrub by remember { mutableStateOf<Float?>(null) }
     var cue by remember { mutableLongStateOf(0L) }
@@ -157,34 +166,31 @@ fun PlayerScreen(player: PlayerActivity) {
     val room = Watch.state?.takeIf { Watch.inRoom }
 
     LaunchedEffect(Unit) {
-        while (true) {
-            position = exo.currentPosition.coerceAtLeast(0)
-            buffered = exo.bufferedPosition.coerceAtLeast(0)
-            duration = exo.duration.takeIf { it > 0 } ?: (player.playback?.durationMs?.toLong() ?: 0L)
-            paused = !exo.playWhenReady
-            val endsAt = System.currentTimeMillis() + ((duration - position) / player.speed).toLong()
-            if (abs(endsAt - ends) > ENDS_DRIFT_MS) ends = endsAt
-            player.feedWatch()
-            val sleepLeft = SleepTimer.leftMs()
-            if (sleepLeft != null && sleepLeft <= 0) {
-                if (!paused) return@LaunchedEffect player.sleep()
-                SleepTimer.mode = null
+        player.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                position = exo.currentPosition.coerceAtLeast(0)
+                buffered = exo.bufferedPosition.coerceAtLeast(0)
+                duration = exo.duration.takeIf { it > 0 } ?: (player.playback?.durationMs?.toLong() ?: 0L)
+                paused = !exo.playWhenReady
+                val endsAt = System.currentTimeMillis() + ((duration - position) / player.speed).toLong()
+                if (abs(endsAt - ends) > ENDS_DRIFT_MS) ends = endsAt
+                player.feedWatch()
+                val sleepLeft = SleepTimer.leftMs()
+                if (sleepLeft != null && sleepLeft <= 0) {
+                    if (!paused) return@repeatOnLifecycle player.sleep()
+                    SleepTimer.mode = null
+                }
+                sleepIn = sleepLeft?.let { ceil(it / 1000.0).toInt() }?.takeIf { !paused && it in 1..SLEEP_WARNING_S }
+                if (!paused) {
+                    player.autoSkip(position)?.let { hint = Glyph.FastForward to it }
+                    val left = player.upNextIn(position, duration)
+                    upNext = left?.let { ceil(it).toInt().coerceAtLeast(0) }
+                    if (left != null && left <= 0.0) player.playNext()
+                } else if (player.upNextCancelled) {
+                    upNext = null
+                }
+                delay(250)
             }
-            sleepIn = sleepLeft?.let { ceil(it / 1000.0).toInt() }?.takeIf { !paused && it in 1..SLEEP_WARNING_S }
-            if (!paused) {
-                player.autoSkip(position)?.let { hint = Glyph.FastForward to it }
-                upNext = player.upNextIn(position, duration)
-                if ((upNext ?: 1.0) <= 0.0) player.playNext()
-            } else if (player.upNextCancelled) {
-                upNext = null
-            }
-            delay(250)
-        }
-    }
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(MINUTE_MS - now % MINUTE_MS)
         }
     }
     val skipState = remember {
@@ -194,16 +200,7 @@ fun PlayerScreen(player: PlayerActivity) {
                 ?.withIndex()
                 ?.firstNotNullOfOrNull { (i, m) ->
                     val pending = player.autoPending(i, m)
-                    val shown =
-                        if (pending)
-                            position >= m.noticeAtMs.toLong() &&
-                                position < m.autoAtMs.toLong() &&
-                                m.autoAtMs.toLong() < m.endMs.toLong() - 1000
-                        else
-                            m.mode != SkipMode.OFF &&
-                                position >= m.startMs.toLong() &&
-                                position < m.endMs.toLong() - 1000
-                    Triple(i, m, pending).takeIf { shown }
+                    Triple(i, m, pending).takeIf { m.shown(position, pending) }
                 }
                 ?.takeIf { upNext == null && sleepIn == null }
         }
@@ -217,23 +214,26 @@ fun PlayerScreen(player: PlayerActivity) {
         }
     }
     val skipCancel: () -> Unit = { skipState.value?.let { (i, _, _) -> player.cancelAutoSkip(i) } }
-    val scrubbing by remember { derivedStateOf { scrub != null } }
-    val hideable = !paused && panel == null && !scrubbing
-    LaunchedEffect(controls, lastInput, hideable) {
-        if (controls && hideable) {
-            delay(CONTROLS_FOR_MS)
-            controls = false
-            runCatching { root.requestFocus() }
+    val skipIn by remember {
+        derivedStateOf {
+            skipState.value
+                ?.takeIf { it.third }
+                ?.let { ceil((it.second.autoAtMs.toLong() - position) / 1000.0).toInt().coerceAtLeast(0) }
         }
     }
-    LaunchedEffect(controls, target, stranded) {
-        if (!controls || touch || (target == null && !stranded)) return@LaunchedEffect
-        delay(16)
-        runCatching {
-            if (target == Target.Timeline) timeline.requestFocus()
-            else if (target == Target.Play || stranded) playButton.requestFocus()
-        }
-        target = null
+    fun shownMs() = scrub?.let { (it * duration).toLong() } ?: position
+    val elapsedS by remember { derivedStateOf { shownMs() / 1000 } }
+    val remainingS by remember { derivedStateOf { (duration - shownMs()).coerceAtLeast(0) / 1000 } }
+    val scrubbing by remember { derivedStateOf { scrub != null } }
+    val hideable = !paused && panel == null && !scrubbing
+    LaunchedEffect(controls, hideable) {
+        if (!controls || !hideable) return@LaunchedEffect
+        snapshotFlow { lastInput }
+            .collectLatest {
+                delay(CONTROLS_FOR_MS)
+                controls = false
+                root.requestFocus()
+            }
     }
     LaunchedEffect(hint) {
         if (hint != null) {
@@ -243,11 +243,15 @@ fun PlayerScreen(player: PlayerActivity) {
     }
     LaunchedEffect(controls, p?.key) { scrub = null }
     val sleepWarning = sleepIn != null
+    fun showPanel(next: Panel?) {
+        from = panel
+        panel = next
+    }
     LaunchedEffect(sleepWarning) {
         if (sleepWarning && (panel != null || controls)) {
-            panel = null
+            showPanel(null)
             controls = false
-            runCatching { root.requestFocus() }
+            root.requestFocus()
         }
     }
     LaunchedEffect(cue) {
@@ -261,18 +265,18 @@ fun PlayerScreen(player: PlayerActivity) {
         target = focus
     }
     fun back() {
-        val open = panel
+        val current = panel
         when {
-            open != null -> {
-                panel = open.parent
-                if (open.parent == null) target = Target.Play
+            current != null -> {
+                showPanel(current.parent)
+                if (current.parent == null) target = Target.Play
             }
             sleepIn != null -> SleepTimer.restart()
             upNext != null && !controls -> player.cancelUpNext()
             skipPending && !controls -> skipCancel()
             controls && !paused -> {
                 controls = false
-                runCatching { root.requestFocus() }
+                root.requestFocus()
             }
             else -> player.finish()
         }
@@ -319,16 +323,18 @@ fun PlayerScreen(player: PlayerActivity) {
                 when (e.key) {
                     // Compose turns an unhandled Back into a focus exit, which would eat it before BackHandler
                     Key.Back -> {
-                        if (e.nativeKeyEvent.repeatCount == 0) back()
+                        if (isFirstPress(e)) back()
                         swallow = e.key
                         return@onPreviewKeyEvent true
                     }
                     Key.MediaPlayPause,
                     Key.MediaPlay,
                     Key.MediaPause -> {
-                        if (e.key == Key.MediaPlayPause) player.togglePause()
-                        else player.setPlaying(e.key == Key.MediaPlay)
-                        show(Target.Play)
+                        if (isFirstPress(e)) {
+                            if (e.key == Key.MediaPlayPause) player.togglePause()
+                            else player.setPlaying(e.key == Key.MediaPlay)
+                            show(Target.Play)
+                        }
                         return@onPreviewKeyEvent true
                     }
                     Key.MediaFastForward -> {
@@ -340,11 +346,11 @@ fun PlayerScreen(player: PlayerActivity) {
                         return@onPreviewKeyEvent true
                     }
                     Key.MediaNext -> {
-                        player.playNeighbor(1)
+                        if (isFirstPress(e)) player.playNeighbor(1)
                         return@onPreviewKeyEvent true
                     }
                     Key.MediaPrevious -> {
-                        player.playNeighbor(-1)
+                        if (isFirstPress(e)) player.playNeighbor(-1)
                         return@onPreviewKeyEvent true
                     }
                 }
@@ -355,14 +361,15 @@ fun PlayerScreen(player: PlayerActivity) {
                     Key.DirectionCenter,
                     Key.Enter,
                     Key.NumPadEnter ->
-                        when {
-                            upNext != null -> player.playNext()
-                            skip != null -> skipNow()
-                            else -> {
-                                player.togglePause()
-                                show(Target.Play)
+                        if (isFirstPress(e))
+                            when {
+                                upNext != null -> player.playNext()
+                                skip != null -> skipNow()
+                                else -> {
+                                    player.togglePause()
+                                    show(Target.Play)
+                                }
                             }
-                        }
                     Key.DirectionLeft -> {
                         if (step != 0L) player.seekBy(-step)
                         show(Target.Timeline)
@@ -408,7 +415,7 @@ fun PlayerScreen(player: PlayerActivity) {
             Box(
                 Modifier.fillMaxSize().pointerInput(small) {
                     fun toggle() {
-                        if (panel != null) panel = null else controls = !controls
+                        if (panel != null) showPanel(null) else controls = !controls
                     }
                     detectTapGestures(
                         onTap = { toggle() },
@@ -430,19 +437,16 @@ fun PlayerScreen(player: PlayerActivity) {
             )
 
         AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut()) {
+            if (!touch)
+                LaunchedEffect(controls, target, stranded) {
+                    if (!controls || (target == null && !stranded)) return@LaunchedEffect
+                    if (target == Target.Timeline) timeline.requestFocus() else playButton.requestFocus()
+                    target = null
+                }
             Box(Modifier.fillMaxSize()) {
                 if (touch) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
-                Box(
-                    Modifier.fillMaxWidth()
-                        .height(140.dp)
-                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.75f), Color.Transparent)))
-                )
-                Box(
-                    Modifier.align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(220.dp)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
-                )
+                Box(Modifier.fillMaxWidth().height(140.dp).background(topShade))
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(220.dp).background(bottomShade))
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = cutout).padding(horizontal = 40.dp, vertical = 24.dp),
                     verticalAlignment = Alignment.Top,
@@ -469,14 +473,9 @@ fun PlayerScreen(player: PlayerActivity) {
                             }
                     }
                     room?.let { WatchPill(it, Modifier.padding(end = 16.dp)) }
-                    Text(
-                        timeFormat.format(Date(now)),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = white,
-                    )
+                    Text(rememberClockText(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = white)
                 }
-                val episodic = player.queue.isNotEmpty() && player.neighbor(0) != null
+                val episodic = player.queueIndex() >= 0
                 val prev = player.neighbor(-1)
                 val next = player.neighbor(1)
                 val playPrev: () -> Unit = { prev?.let { player.play(it.server, it.key) } }
@@ -521,16 +520,15 @@ fun PlayerScreen(player: PlayerActivity) {
                         .padding(start = 40.dp, end = 40.dp, bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    val shown = scrub?.let { (it * duration).toLong() } ?: position
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text(fmtTime(shown), fontSize = 13.sp, color = white, modifier = Modifier.widthIn(min = 48.dp))
+                        TimeText({ fmtTime(elapsedS) }, Modifier.widthIn(min = 48.dp))
                         if (touch)
                             Scrubber(
-                                scrub ?: frac(position, duration),
-                                frac(buffered, duration),
+                                { scrub ?: frac(position, duration) },
+                                { frac(buffered, duration) },
                                 enabled = duration > 0,
                                 modifier = Modifier.weight(1f),
                                 onScrub = { if (controls) scrub = it },
@@ -544,8 +542,8 @@ fun PlayerScreen(player: PlayerActivity) {
                             )
                         else
                             Timeline(
-                                position,
-                                buffered,
+                                { position },
+                                { buffered },
                                 duration,
                                 small,
                                 large,
@@ -556,12 +554,7 @@ fun PlayerScreen(player: PlayerActivity) {
                                 },
                                 onToggle = player::togglePause,
                             )
-                        Text(
-                            "-${fmtTime((duration - shown).coerceAtLeast(0))}",
-                            fontSize = 13.sp,
-                            color = white,
-                            modifier = Modifier.widthIn(min = 52.dp),
-                        )
+                        TimeText({ "-${fmtTime(remainingS)}" }, Modifier.widthIn(min = 52.dp))
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -594,39 +587,20 @@ fun PlayerScreen(player: PlayerActivity) {
                                 Control(Glyph.SkipNext, "Next episode", enabled = next != null, onClick = playNext)
                         }
                         Control(Glyph.Stop, "Stop") { player.finish() }
-                        val endsText = remember(ends) { timeFormat.format(Date(ends)) }
-                        val sleeps =
-                            remember(SleepTimer.mode) {
-                                when (SleepTimer.mode) {
-                                    is Sleep.After -> {
-                                        val at = System.currentTimeMillis() + (SleepTimer.leftMs() ?: 0)
-                                        "Sleeps at ${timeFormat.format(Date(at))}"
-                                    }
-                                    Sleep.EpisodeEnd -> "Sleeps after this episode"
-                                    null -> null
-                                }
-                            }
-                        Text(
-                            listOfNotNull("Ends at $endsText".takeIf { duration > 0 }, sleeps).joinToString(" · "),
-                            fontSize = 13.sp,
-                            color = white.copy(alpha = 0.7f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(start = 12.dp),
-                        )
+                        EndsAt({ ends }, duration > 0, Modifier.weight(1f).padding(start = 12.dp))
                         Control(
                             Glyph.Tune,
                             Panel.Settings.title,
                             selected = panel?.let { it == Panel.Settings || it.parent == Panel.Settings } == true,
                         ) {
-                            panel = if (panel == Panel.Settings) null else Panel.Settings
+                            showPanel(if (panel == Panel.Settings) null else Panel.Settings)
                         }
                         Control(Glyph.Subtitles, Panel.Tracks.title, selected = panel == Panel.Tracks) {
-                            panel = if (panel == Panel.Tracks) null else Panel.Tracks
+                            showPanel(if (panel == Panel.Tracks) null else Panel.Tracks)
                         }
                         if (episodic)
                             Control(Glyph.Queue, Panel.Queue.title, selected = panel == Panel.Queue) {
-                                panel = if (panel == Panel.Queue) null else Panel.Queue
+                                showPanel(if (panel == Panel.Queue) null else Panel.Queue)
                             }
                         Control(player.scale.glyph, "Video scale: ${player.scale.label}") {
                             val s = player.cycleScale()
@@ -634,19 +608,20 @@ fun PlayerScreen(player: PlayerActivity) {
                         }
                     }
                 }
-                panel?.let { open ->
+                panel?.let { shown ->
                     Box(
                         Modifier.align(Alignment.BottomEnd)
                             .padding(horizontal = cutout)
                             .padding(end = 40.dp, bottom = 128.dp, top = if (touch) 24.dp else 0.dp)
                     ) {
-                        key(open) {
+                        key(shown) {
                             PanelView(
-                                open,
+                                shown,
+                                from,
                                 player,
-                                onOpen = { panel = it },
+                                onOpen = ::showPanel,
                                 onClose = {
-                                    panel = null
+                                    showPanel(null)
                                     target = Target.Play
                                 },
                             )
@@ -671,11 +646,10 @@ fun PlayerScreen(player: PlayerActivity) {
                     .padding(horizontal = cutout)
                     .padding(end = 40.dp, bottom = if (controls) 128.dp else 40.dp)
         if (skip != null && skipPending && panel == null) {
-            val left = (skip.autoAtMs.toLong() - position) / 1000.0
             Countdown(
                 null,
-                "${skip.skippingLabel} in ${ceil(left).toInt().coerceAtLeast(0)}s",
-                "Jumps to ${fmtTime(skip.endMs.toLong())}",
+                "${skip.skippingLabel} in ${skipIn ?: 0}s",
+                "Jumps to ${fmtTime(skip.endMs.toLong() / 1000)}",
                 "Skip now",
                 Glyph.FastForward,
                 skipNow,
@@ -725,7 +699,7 @@ fun PlayerScreen(player: PlayerActivity) {
         } else if (left != null && next != null && panel == null) {
             Countdown(
                 next.image,
-                "Up next in ${ceil(left).toInt().coerceAtLeast(0)}s",
+                "Up next in ${left}s",
                 next.subtitle,
                 "Play now",
                 Glyph.Play,
@@ -808,6 +782,8 @@ private fun Control(
     }
 }
 
+private fun isFirstPress(e: KeyEvent) = e.nativeKeyEvent.repeatCount == 0
+
 private fun seekStep(e: KeyEvent, small: Long, large: Long): Long {
     val repeat = e.nativeKeyEvent.repeatCount
     return if (repeat == 0) small else if (repeat % HOLD_EVERY == 0) large else 0L
@@ -881,8 +857,8 @@ private fun Countdown(
 
 @Composable
 private fun Timeline(
-    position: Long,
-    buffered: Long,
+    position: () -> Long,
+    buffered: () -> Long,
     duration: Long,
     small: Long,
     large: Long,
@@ -910,7 +886,7 @@ private fun Timeline(
                     Key.DirectionCenter,
                     Key.Enter,
                     Key.NumPadEnter -> {
-                        onToggle()
+                        if (isFirstPress(e)) onToggle()
                         true
                     }
                     else -> false
@@ -920,8 +896,8 @@ private fun Timeline(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxWidth().height(24.dp)) {
-            val played = frac(position, duration)
-            drawBar(if (focused) 6.dp.toPx() else 4.dp.toPx(), played, frac(buffered, duration))
+            val played = frac(position(), duration)
+            drawBar(if (focused) 6.dp.toPx() else 4.dp.toPx(), played, frac(buffered(), duration))
             drawCircle(
                 white,
                 radius = if (focused) 9.dp.toPx() else 6.dp.toPx(),
@@ -934,21 +910,53 @@ private fun Timeline(
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Scrubber(
-    played: Float,
-    buffered: Float,
+    played: () -> Float,
+    buffered: () -> Float,
     enabled: Boolean,
     modifier: Modifier,
     onScrub: (Float) -> Unit,
     onDone: () -> Unit,
 ) {
     Slider(
-        value = played,
+        value = played(),
         onValueChange = onScrub,
         modifier = modifier.height(48.dp),
         enabled = enabled,
         onValueChangeFinished = onDone,
         thumb = { Box(Modifier.size(16.dp).background(white, CircleShape)) },
-        track = { Canvas(Modifier.fillMaxWidth().height(24.dp)) { drawBar(4.dp.toPx(), played, buffered) } },
+        track = { Canvas(Modifier.fillMaxWidth().height(24.dp)) { drawBar(4.dp.toPx(), played(), buffered()) } },
+    )
+}
+
+@Composable
+private fun TimeText(text: () -> String, modifier: Modifier) {
+    Text(text(), fontSize = 13.sp, color = white, modifier = modifier)
+}
+
+@Composable
+private fun EndsAt(ends: () -> Long, timed: Boolean, modifier: Modifier) {
+    val context = LocalContext.current
+    val format = remember(context) { DateFormat.getTimeFormat(context) }
+    val at = ends()
+    val endsText = remember(format, at) { format.format(Date(at)) }
+    val sleeps =
+        remember(format, SleepTimer.mode) {
+            when (SleepTimer.mode) {
+                is Sleep.After -> {
+                    val wake = System.currentTimeMillis() + (SleepTimer.leftMs() ?: 0)
+                    "Sleeps at ${format.format(Date(wake))}"
+                }
+                Sleep.EpisodeEnd -> "Sleeps after this episode"
+                null -> null
+            }
+        }
+    Text(
+        listOfNotNull("Ends at $endsText".takeIf { timed }, sleeps).joinToString(" · "),
+        fontSize = 13.sp,
+        color = white.copy(alpha = 0.7f),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
     )
 }
 
@@ -982,14 +990,15 @@ private fun Modifier.tap(
 ) = if (touch) clickable(source, null, enabled, onClick = onClick) else this
 
 @Composable
-private fun PanelView(panel: Panel, player: PlayerActivity, onOpen: (Panel?) -> Unit, onClose: () -> Unit) {
+private fun PanelView(
+    panel: Panel,
+    from: Panel?,
+    player: PlayerActivity,
+    onOpen: (Panel?) -> Unit,
+    onClose: () -> Unit,
+) {
     val touch = LocalTouch.current
-    val first = remember { FocusRequester() }
-    if (!touch)
-        LaunchedEffect(Unit) {
-            delay(16)
-            runCatching { first.requestFocus() }
-        }
+    val initial = remember { InitialFocus() }
     val width =
         when (panel) {
             Panel.Tracks -> 600.dp
@@ -1019,49 +1028,50 @@ private fun PanelView(panel: Panel, player: PlayerActivity, onOpen: (Panel?) -> 
         }
         when (panel) {
             Panel.Settings -> {
-                val selected = player.qualities.firstOrNull { it.kbps.toInt() == player.quality }
-                val source = player.playback?.source.orEmpty()
-                val quality =
-                    selected?.let { "${it.label} · ${it.bitrate}" }
-                        ?: if (source.isEmpty()) "Original" else "Original · $source"
-                PanelRow(
+                val opener = from?.takeIf { it.parent == Panel.Settings } ?: Panel.Quality
+                @Composable
+                fun Opens(target: Panel, glyph: Glyph, detail: String) =
+                    PanelRow(
+                        glyph,
+                        target.title,
+                        detail,
+                        chevron = true,
+                        modifier = Modifier.initialFocus(initial, target == opener),
+                    ) {
+                        onOpen(target)
+                    }
+                Opens(
+                    Panel.Quality,
                     Glyph.HighQuality,
-                    "Quality",
-                    quality,
-                    chevron = true,
-                    modifier = Modifier.focusRequester(first),
-                ) {
-                    onOpen(Panel.Quality)
-                }
-                PanelRow(Glyph.Speed, "Playback Speed", fmtSpeed(player.speed), chevron = true) { onOpen(Panel.Speed) }
-                PanelRow(Glyph.Schedule, "Sleep Timer", SleepTimer.mode?.label ?: "Off", chevron = true) {
-                    onOpen(Panel.Sleep)
-                }
-                PanelRow(Glyph.Info, "File Info", "", chevron = true) { onOpen(Panel.Info) }
+                    qualityLabel(player.quality.toUInt(), player.playback?.source?.ifEmpty { null }),
+                )
+                Opens(Panel.Speed, Glyph.Speed, speedLabel(player.speed.toDouble()))
+                Opens(Panel.Sleep, Glyph.Schedule, SleepTimer.mode?.label ?: "Off")
+                Opens(Panel.Info, Glyph.Info, "")
             }
             Panel.Quality -> {
-                val original = player.qualities.none { it.kbps.toInt() == player.quality }
-                LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                val selected = player.qualities.indexOfFirst { it.kbps.toInt() == player.quality }
+                val list = rememberLazyListState(initialFirstVisibleItemIndex = selected.coerceAtLeast(0))
+                LazyColumn(Modifier.heightIn(max = 420.dp), state = list) {
                     item {
                         PanelRow(
                             null,
                             "Original",
                             player.playback?.source.orEmpty(),
-                            selected = original,
-                            modifier = if (original) Modifier.focusRequester(first) else Modifier,
+                            selected = selected < 0,
+                            modifier = Modifier.initialFocus(initial, selected < 0),
                         ) {
                             player.changeQuality(0)
                             onOpen(Panel.Settings)
                         }
                     }
-                    itemsIndexed(player.qualities) { _, q ->
-                        val isSelected = q.kbps.toInt() == player.quality
+                    itemsIndexed(player.qualities) { i, q ->
                         PanelRow(
                             null,
                             q.label,
                             q.bitrate,
-                            selected = isSelected,
-                            modifier = if (isSelected) Modifier.focusRequester(first) else Modifier,
+                            selected = i == selected,
+                            modifier = Modifier.initialFocus(initial, i == selected),
                         ) {
                             player.changeQuality(q.kbps.toInt())
                             onOpen(Panel.Settings)
@@ -1071,13 +1081,13 @@ private fun PanelView(panel: Panel, player: PlayerActivity, onOpen: (Panel?) -> 
             }
             Panel.Speed ->
                 Column(if (touch) Modifier.verticalScroll(rememberScrollState()) else Modifier) {
-                    SPEEDS.forEach { s ->
+                    player.speeds.forEach { s ->
                         PanelRow(
                             null,
-                            fmtSpeed(s),
+                            speedLabel(s.toDouble()),
                             "",
                             selected = s == player.speed,
-                            modifier = if (s == player.speed) Modifier.focusRequester(first) else Modifier,
+                            modifier = Modifier.initialFocus(initial, s == player.speed),
                         ) {
                             player.changeSpeed(s)
                             onOpen(Panel.Settings)
@@ -1094,7 +1104,7 @@ private fun PanelView(panel: Panel, player: PlayerActivity, onOpen: (Panel?) -> 
                             label,
                             "",
                             selected = selected,
-                            modifier = if (selected) Modifier.focusRequester(first) else Modifier,
+                            modifier = Modifier.initialFocus(initial, selected),
                         ) {
                             pick()
                             onOpen(Panel.Settings)
@@ -1111,7 +1121,7 @@ private fun PanelView(panel: Panel, player: PlayerActivity, onOpen: (Panel?) -> 
                 val rows = remember(player.tracksVersion, player.videoDecoder) { player.fileInfo() }
                 Column(
                     Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
-                        .focusRequester(first)
+                        .initialFocus(initial, true)
                         .focusable()
                         .then(if (touch) Modifier.verticalScroll(rememberScrollState()) else Modifier),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1131,18 +1141,21 @@ private fun PanelView(panel: Panel, player: PlayerActivity, onOpen: (Panel?) -> 
                 val sourceAudio = player.playback?.takeIf { it.transcodeAudio != null }
                 val transcode = player.playback?.takeIf { it.transcodeSession != null }
                 val showing = remember(player.tracksVersion, transcode) { player.currentSubtitle() }
+                val playing = sourceAudio?.transcodeAudio?.toInt()
+                val audioAt =
+                    if (sourceAudio != null) playing ?: 0 else audio.indexOfFirst { it.selected }.coerceAtLeast(0)
+                val audioList = rememberLazyListState(initialFirstVisibleItemIndex = audioAt)
                 Row(Modifier.heightIn(max = 380.dp)) {
-                    LazyColumn(Modifier.weight(1f)) {
+                    LazyColumn(Modifier.weight(1f), state = audioList) {
                         item { ColumnTitle("Audio") }
                         if (sourceAudio != null) {
-                            val playing = sourceAudio.transcodeAudio?.toInt()
                             itemsIndexed(sourceAudio.audioStreams) { i, label ->
                                 PanelRow(
                                     null,
                                     label,
                                     "",
                                     selected = i == playing,
-                                    modifier = if (i == playing) Modifier.focusRequester(first) else Modifier,
+                                    modifier = Modifier.initialFocus(initial, i == audioAt),
                                 ) {
                                     player.selectSourceAudio(i)
                                 }
@@ -1163,10 +1176,7 @@ private fun PanelView(panel: Panel, player: PlayerActivity, onOpen: (Panel?) -> 
                                     t.label,
                                     t.detail,
                                     selected = t.selected,
-                                    modifier =
-                                        if (t.selected || (i == 0 && audio.none { it.selected }))
-                                            Modifier.focusRequester(first)
-                                        else Modifier,
+                                    modifier = Modifier.initialFocus(initial, i == audioAt),
                                 ) {
                                     player.select(C.TRACK_TYPE_AUDIO, t)
                                 }
@@ -1200,14 +1210,14 @@ private fun PanelView(panel: Panel, player: PlayerActivity, onOpen: (Panel?) -> 
                 }
             }
             Panel.Queue -> {
-                val current = player.queue.indexOfFirst { it.key == player.playback?.key }.coerceAtLeast(0)
+                val current = player.queueIndex().coerceAtLeast(0)
                 val list = rememberLazyListState(initialFirstVisibleItemIndex = (current - 1).coerceAtLeast(0))
                 LazyColumn(Modifier.heightIn(max = 420.dp), state = list) {
                     itemsIndexed(player.queue, key = { _, c -> c.key }) { i, card ->
                         QueueRow(
                             card,
                             playing = i == current,
-                            modifier = if (i == current) Modifier.focusRequester(first) else Modifier,
+                            modifier = Modifier.initialFocus(initial, i == current),
                         ) {
                             if (i != current) player.play(card.server, card.key)
                             onClose()
@@ -1217,6 +1227,24 @@ private fun PanelView(panel: Panel, player: PlayerActivity, onOpen: (Panel?) -> 
             }
         }
     }
+}
+
+private fun SkipMarker.shown(positionMs: Long, pending: Boolean): Boolean {
+    val position = positionMs.toULong()
+    return if (pending) autoSkipNoticeShown(position, noticeAtMs, autoAtMs, endMs)
+    else mode != SkipMode.OFF && skipButtonShown(position, startMs, endMs)
+}
+
+private class InitialFocus {
+    var pending = true
+}
+
+@Composable
+private fun Modifier.initialFocus(initial: InitialFocus, take: Boolean): Modifier {
+    if (!take || !initial.pending || LocalTouch.current) return this
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(requester) { if (requester.requestFocus()) initial.pending = false }
+    return focusRequester(requester)
 }
 
 @Composable
@@ -1345,21 +1373,25 @@ private fun QueueRow(card: MediaCard, playing: Boolean, modifier: Modifier, onCl
     }
 }
 
-private fun fmtTime(ms: Long): String {
-    val s = ms / 1000
+private fun fmtTime(s: Long): String {
     val (h, m, sec) = Triple(s / 3600, s % 3600 / 60, s % 60)
     return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
 }
 
 private fun styleSubtitles(view: SubtitleView, s: Settings) {
-    val color = (s.subtitleColor.toIntOrNull(16) ?: 0xFFFFFF) or 0xFF000000.toInt()
-    val back = android.graphics.Color.argb(s.subtitleBackground.toInt().coerceIn(0, 100) * 255 / 100, 0, 0, 0)
-    val edge = if (s.subtitleOutline > 0u) CaptionStyleCompat.EDGE_TYPE_OUTLINE else CaptionStyleCompat.EDGE_TYPE_NONE
+    val style = s.subtitleStyle
+    val back = android.graphics.Color.argb(style.backgroundAlpha, 0, 0, 0)
+    val edge = if (style.outline) CaptionStyleCompat.EDGE_TYPE_OUTLINE else CaptionStyleCompat.EDGE_TYPE_NONE
     view.setStyle(
-        CaptionStyleCompat(color, back, android.graphics.Color.TRANSPARENT, edge, android.graphics.Color.BLACK, null)
+        CaptionStyleCompat(
+            style.color,
+            back,
+            android.graphics.Color.TRANSPARENT,
+            edge,
+            android.graphics.Color.BLACK,
+            null,
+        )
     )
-    view.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * s.subtitleSize.toFloat() / 100f)
-    view.setBottomPaddingFraction(
-        SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION + (100 - s.subtitlePosition.toInt().coerceAtMost(100)) / 100f
-    )
+    view.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * style.scale)
+    view.setBottomPaddingFraction(SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION + style.lift)
 }

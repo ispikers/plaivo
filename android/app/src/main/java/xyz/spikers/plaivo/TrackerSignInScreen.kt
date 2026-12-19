@@ -1,6 +1,7 @@
 package xyz.spikers.plaivo
 
 import android.content.Intent
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -39,20 +40,8 @@ import uniffi.plaivo_ffi.Service
 import uniffi.plaivo_ffi.SignInFailure
 import uniffi.plaivo_ffi.TrackerPoll
 import uniffi.plaivo_ffi.TrackerSignIn
-
-val Service.title
-    get() =
-        when (this) {
-            Service.TRAKT -> "Trakt"
-            Service.MAL -> "MyAnimeList"
-        }
-
-private fun failure(failure: SignInFailure) =
-    when (failure) {
-        SignInFailure.Expired -> "The code expired. Press Back and try again."
-        SignInFailure.Denied -> "Access was denied."
-        is SignInFailure.Other -> "Sign-in failed: ${failure.reason}"
-    }
+import uniffi.plaivo_ffi.serviceLabel
+import uniffi.plaivo_ffi.signInFailureLabel
 
 @Composable
 fun TrackerSignInScreen(service: Service, onClose: () -> Unit) {
@@ -61,7 +50,7 @@ fun TrackerSignInScreen(service: Service, onClose: () -> Unit) {
     var sign by remember { mutableStateOf<TrackerSignIn?>(null) }
     var status by remember { mutableStateOf("Connecting…") }
     val cancel = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { cancel.requestFocus() } }
+    LaunchedEffect(Unit) { cancel.requestFocus() }
     LaunchedEffect(Unit) {
         val s =
             try {
@@ -73,22 +62,22 @@ fun TrackerSignInScreen(service: Service, onClose: () -> Unit) {
         sign = s
         status = "Waiting for approval…"
         var interval = s.intervalSecs.toLong()
-        val expires = System.currentTimeMillis() + s.expiresInSecs.toLong() * 1000
-        while (System.currentTimeMillis() < expires) {
+        val expires = SystemClock.elapsedRealtime() + s.expiresInSecs.toLong() * 1000
+        while (SystemClock.elapsedRealtime() < expires) {
             delay(interval * 1000)
             when (val r = io { s.session.poll() }) {
                 is TrackerPoll.Pending -> interval = r.intervalSecs.toLong()
                 is TrackerPoll.Done -> {
-                    Toast.makeText(context, "Connected to ${service.title}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Connected to ${serviceLabel(service)}", Toast.LENGTH_SHORT).show()
                     return@LaunchedEffect onClose()
                 }
                 is TrackerPoll.Failed -> {
-                    status = failure(r.failure)
+                    status = signInFailureLabel(r.failure)
                     return@LaunchedEffect
                 }
             }
         }
-        status = failure(SignInFailure.Expired)
+        status = signInFailureLabel(SignInFailure.Expired)
     }
     val touch = LocalTouch.current
     Column(
@@ -97,7 +86,7 @@ fun TrackerSignInScreen(service: Service, onClose: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Heading("Connect ${service.title}")
+        Heading("Connect ${serviceLabel(service)}")
         val s = sign
         if (touch) {
             SignInCode(s, Modifier.fillMaxWidth())

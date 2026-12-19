@@ -1,7 +1,6 @@
 package xyz.spikers.plaivo
 
 import android.app.UiModeManager
-import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.SystemClock
@@ -35,6 +34,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -46,21 +46,30 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import kotlin.math.floor
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import uniffi.plaivo_ffi.Card as MediaCard
 import uniffi.plaivo_ffi.ItemKind
 import uniffi.plaivo_ffi.PlaivoException
+import uniffi.plaivo_ffi.PlexUser
 import uniffi.plaivo_ffi.Row as MediaRow
 import uniffi.plaivo_ffi.Section
 import uniffi.plaivo_ffi.ServerInfo
@@ -88,7 +97,7 @@ class MainActivity : ComponentActivity() {
                             enableEdgeToEdge(bars, bars)
                         }
                     }
-                    Surface(Modifier.fillMaxSize()) {
+                    Surface(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
                         var signedIn by remember { mutableStateOf(core.hasServers()) }
                         var session by remember { mutableIntStateOf(0) }
                         var addingFirst by remember { mutableStateOf(false) }
@@ -115,7 +124,12 @@ class MainActivity : ComponentActivity() {
                                     if (touch) Modifier.safeDrawingPadding() else Modifier,
                                     propagateMinConstraints = true,
                                 ) {
-                                    AddServerScreen(onBack = { addingFirst = false }) { enter() }
+                                    AddServerScreen(
+                                        onBack = { addingFirst = false },
+                                        takeFocus = true,
+                                        onAdded = {},
+                                        onDone = enter,
+                                    )
                                 }
                             else ->
                                 SignInScreen(
@@ -139,10 +153,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun play(card: MediaCard) {
-        startActivity(
-            Intent(this, PlayerActivity::class.java).putExtra("server", card.server).putExtra("key", card.key)
-        )
+    private fun play(server: String, key: String) {
+        startActivity(PlayerActivity.intent(this, server, key))
     }
 }
 
@@ -154,35 +166,40 @@ private const val REDISCOVER_MS = 10 * 60 * 1000L
 private fun SignInScreen(onJellyfin: () -> Unit, onBack: (() -> Unit)?, onDone: () -> Unit) {
     if (onBack != null) BackHandler(onBack = onBack)
     var pin by remember { mutableStateOf<Pin?>(null) }
+    var expiresAt by remember { mutableLongStateOf(0L) }
     var problem by remember { mutableStateOf<String?>(null) }
     val touch = LocalTouch.current
-    LaunchedEffect(Unit) {
-        while (true) {
-            val next =
-                try {
-                    withContext(Dispatchers.IO) { core.startSignIn(withCode = !touch) }
-                } catch (e: PlaivoException) {
-                    problem = e.message
-                    delay(RETRY_MS)
-                    continue
-                }
-            pin = next
-            problem = null
-            val expires = System.currentTimeMillis() + next.expiresInS.toLong() * 1000
-            while (System.currentTimeMillis() < expires) {
-                delay(POLL_MS)
-                val linked =
-                    try {
-                        withContext(Dispatchers.IO) { core.finishSignIn(next.id, next.link?.id) }
-                            .also { problem = null }
-                    } catch (e: PlaivoException) {
-                        problem = e.message
-                        false
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val current = pin?.takeIf { SystemClock.elapsedRealtime() < expiresAt }
+                if (current == null) {
+                    val next =
+                        try {
+                            io { core.startSignIn(withCode = !touch) }
+                        } catch (e: PlaivoException) {
+                            problem = e.message
+                            delay(RETRY_MS)
+                            continue
+                        }
+                    pin = next
+                    expiresAt = SystemClock.elapsedRealtime() + next.expiresInS.toLong() * 1000
+                    problem = null
+                } else {
+                    val linked =
+                        try {
+                            io { core.finishSignIn(current.id, current.link?.id) }.also { problem = null }
+                        } catch (e: PlaivoException) {
+                            problem = e.message
+                            false
+                        }
+                    if (linked) {
+                        onDone()
+                        awaitCancellation()
                     }
-                if (linked) {
-                    onDone()
-                    return@LaunchedEffect
                 }
+                delay(POLL_MS)
             }
         }
     }
@@ -259,7 +276,12 @@ fun QrCode(modules: Int, dark: List<Boolean>, modifier: Modifier) {
 }
 
 @Composable
-private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () -> Unit, onPlexSignIn: () -> Unit) {
+private fun Shell(
+    refresh: Int,
+    play: (server: String, key: String) -> Unit,
+    onAccountChanged: () -> Unit,
+    onPlexSignIn: () -> Unit,
+) {
     val touch = LocalTouch.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -269,12 +291,12 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
     var servers by remember { mutableStateOf(core.servers()) }
     var serversLoaded by remember { mutableStateOf(false) }
     var libraries by remember { mutableStateOf<List<Section>>(emptyList()) }
-    var inSidebar by remember { mutableStateOf(false) }
+    val sidebarFocused = remember { mutableStateOf(false) }
     var focusHome by remember { mutableStateOf(true) }
     val sidebarFocus = remember { FocusRequester() }
-    var menu by remember { mutableStateOf<MediaCard?>(null) }
+    var menu by remember { mutableStateOf<MenuTarget?>(null) }
     var changes by remember { mutableIntStateOf(0) }
-    val openMenu = remember { { card: MediaCard -> menu = card } }
+    val openMenu = remember { { target: MenuTarget -> menu = target } }
     var libTab by remember { mutableStateOf(LibTab.Recommended) }
     var pages by remember { mutableStateOf(listOf<SubPage>()) }
     var tab by remember { mutableStateOf(PhoneTab.Home) }
@@ -299,7 +321,7 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
                         pages = pages.map { if (it === page) SubPage.Detail(owned.server, owned.key) else it }
                     }
             }
-            else -> play(card)
+            else -> play(card.server, card.key)
         }
     }
     val openPerson = { server: String, id: String, name: String -> pages = pages + SubPage.Person(server, id, name) }
@@ -341,14 +363,16 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
     }
     var retrying by remember { mutableStateOf(false) }
     val retry =
-        Retry(retrying) {
-            if (!retrying) {
-                retrying = true
-                scope.launch {
-                    discover()
-                    changes++
-                    libraries = io { core.libraries(false) }
-                    retrying = false
+        remember(retrying) {
+            Retry(retrying) {
+                if (!retrying) {
+                    retrying = true
+                    scope.launch {
+                        discover()
+                        changes++
+                        libraries = io { core.libraries(false) }
+                        retrying = false
+                    }
                 }
             }
         }
@@ -361,23 +385,15 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
             offline.isNotEmpty() -> "Your servers are hidden in Settings."
             else -> "This Plex account has no servers."
         }
-    val openAddServer = { if (touch) pages = pages + SubPage.AddServer else screen = Screen.AddServer }
+    val openAddServer = {
+        if (touch) pages = pages + SubPage.AddServer else screen = Screen.AddServer(fromContent = true)
+    }
     val addServer = openAddServer.takeIf { servers.isEmpty() && !discoveryFailed && offline.isEmpty() }
-    val visible =
-        remember(servers, libraries, settings.hiddenLibraries) {
-            servers.filter { s ->
-                val own = libraries.filter { it.server == s.id }
-                own.isEmpty() || own.any { it.id !in settings.hiddenLibraries }
-            }
-        }
-    val home = visible.firstOrNull { it.id == settings.homeServer } ?: visible.firstOrNull() ?: servers.firstOrNull()
-    val homeLayout = settings.hiddenLibraries to settings.libraryOrder
-    val arranged =
-        remember(libraries, settings.libraryOrder) { core.arrangeLibraries(libraries, settings.libraryOrder) }
-    val shown =
-        remember(arranged, settings.hiddenLibraries, home) {
-            arranged.filter { it.id !in settings.hiddenLibraries }.sortedBy { it.server != home?.id }
-        }
+    val sections = remember(servers, offline, libraries, settings) { core.libraryLayout(settings, libraries) }
+    val home = servers.firstOrNull { it.id == sections.home }
+    val allLibraries = remember(sections) { sections.all.flatMap { it.sections } }
+    val homeRows = remember(home?.id) { HomeRows() }
+    val homeKey = HomeKey(refresh + changes, settings.hiddenLibraries, settings.libraryOrder)
     val cardScale = remember(settings.density) { cardScale(settings.density) }
     val appearance = remember(settings) { appearanceOf(settings) }
     val libraryScreen: @Composable (Section) -> Unit = { lib ->
@@ -394,7 +410,7 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
             servers,
             home,
             settings,
-            arranged,
+            allLibraries,
             onEdit = { change -> settings = editSettings(change) },
             onSignOut = signOut,
             onPlexSignIn = onPlexSignIn,
@@ -411,6 +427,7 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
         )
     if (touch) {
         val tabStates = rememberSaveableStateHolder()
+        val user by produceState<PlexUser?>(null) { value = io { core.plexUser() } }
         BackHandler(enabled = tab != PhoneTab.Home) {
             if (tab == PhoneTab.Libraries && library != null) library = null else tab = PhoneTab.Home
         }
@@ -437,8 +454,9 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
                                 noServer,
                                 retry,
                                 addServer,
-                                refresh + changes,
-                                homeLayout,
+                                homeRows,
+                                homeKey,
+                                user,
                                 open,
                                 openRow,
                                 { changes++ },
@@ -454,7 +472,7 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
                         PhoneTab.Libraries ->
                             library?.let { lib -> libraryScreen(lib) }
                                 ?: PhoneLibraries(
-                                    shown,
+                                    sections.shown,
                                     empty = {
                                         if (serversLoaded)
                                             Message(
@@ -476,17 +494,28 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
             }
         }
     } else {
-        BackHandler(enabled = !inSidebar || screen != Screen.Home) {
-            if (!inSidebar) runCatching { sidebarFocus.requestFocus() } else screen = Screen.Home
+        BackWhen({ !sidebarFocused.value || screen != Screen.Home }) {
+            if (sidebarFocused.value || !sidebarFocus.requestFocus()) screen = Screen.Home
         }
-        val inset by
+        val inset =
             animateDpAsState(
                 if (pinned) Dims.sidebar else Dims.sidebarCompact,
                 tween(180, easing = EaseOutQuart),
                 label = "inset",
             )
         Box(Modifier.fillMaxSize().background(Palette.bg)) {
-            Box(Modifier.fillMaxSize().padding(start = inset)) {
+            Box(
+                Modifier.fillMaxSize().layout { measurable, constraints ->
+                    val start = inset.value.roundToPx()
+                    val placeable = measurable.measure(constraints.offset(horizontal = -start))
+                    layout(
+                        constraints.constrainWidth(placeable.width + start),
+                        constraints.constrainHeight(placeable.height),
+                    ) {
+                        placeable.placeRelative(start, 0)
+                    }
+                }
+            ) {
                 CompositionLocalProvider(*locals) {
                     when (val s = screen) {
                         Screen.Home ->
@@ -496,8 +525,8 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
                                 noServer,
                                 retry,
                                 addServer,
-                                refresh + changes,
-                                homeLayout,
+                                homeRows,
+                                homeKey,
                                 focusHome,
                                 { focusHome = false },
                                 open,
@@ -510,12 +539,16 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
                         Screen.Downloads -> DownloadsScreen(play)
                         Screen.WatchTogether -> WatchTogetherScreen()
                         Screen.Settings -> settingsScreen()
-                        Screen.AddServer ->
-                            AddServerScreen(onBack = null) { name ->
-                                serverAdded(name)
-                                focusHome = true
-                                screen = Screen.Home
-                            }
+                        is Screen.AddServer ->
+                            AddServerScreen(
+                                onBack = null,
+                                takeFocus = s.fromContent,
+                                onAdded = serverAdded,
+                                onDone = {
+                                    focusHome = true
+                                    screen = Screen.Home
+                                },
+                            )
                         is Screen.Browse -> libraryScreen(s.library)
                     }
                 }
@@ -523,12 +556,12 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
             Sidebar(
                 pinned = pinned,
                 screen = screen,
-                libraries = shown,
+                libraries = sections.shown,
                 watchlist = plex,
                 focus = sidebarFocus,
+                focused = sidebarFocused,
                 onTogglePin = { settings = editSettings { it.copy(sidebarCompact = !it.sidebarCompact) } },
                 onNavigate = { screen = it },
-                onFocusChanged = { inSidebar = it },
             )
         }
     }
@@ -539,7 +572,13 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
                     Box(if (touch) Modifier.safeDrawingPadding() else Modifier) {
                         key(if (p is SubPage.Detail) SubPage.Detail::class else p) {
                             when (p) {
-                                is SubPage.Hub -> HubListScreen(p.server, p.key, p.title, if (p.resume) play else open)
+                                is SubPage.Hub ->
+                                    HubListScreen(
+                                        p.server,
+                                        p.key,
+                                        p.title,
+                                        if (p.resume) { c -> play(c.server, c.key) } else open,
+                                    )
                                 is SubPage.Detail ->
                                     DetailScreen(
                                         p.server,
@@ -570,10 +609,12 @@ private fun Shell(refresh: Int, play: (MediaCard) -> Unit, onAccountChanged: () 
                                 SubPage.WatchTogether -> WatchTogetherScreen()
                                 SubPage.Search -> SearchScreen(open)
                                 SubPage.AddServer ->
-                                    AddServerScreen(onBack = { pages = pages.take(i) }) { name ->
-                                        pages = pages.take(i)
-                                        serverAdded(name)
-                                    }
+                                    AddServerScreen(
+                                        onBack = { pages = pages.take(i) },
+                                        takeFocus = true,
+                                        onAdded = serverAdded,
+                                        onDone = { pages = pages.take(i) },
+                                    )
                             }
                         }
                     }

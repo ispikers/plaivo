@@ -1,7 +1,5 @@
 package xyz.spikers.plaivo
 
-import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -57,10 +56,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -69,13 +68,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.LocalTextStyle
-import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import uniffi.plaivo_ffi.Action
 import uniffi.plaivo_ffi.Card as MediaCard
@@ -87,7 +84,6 @@ import uniffi.plaivo_ffi.RatingSource
 import uniffi.plaivo_ffi.Related
 import uniffi.plaivo_ffi.Row as MediaRow
 import uniffi.plaivo_ffi.discoverId
-import uniffi.plaivo_ffi.mergeCast
 
 private val rowShape = RoundedCornerShape(10.dp)
 
@@ -97,23 +93,22 @@ enum class Step {
 }
 
 private val TV_WIDTH = 960.dp
+private const val SHELF = "shelf"
+private const val FIRST_ROW = "related/0"
 private const val SUMMARY_LINES = 4
 
-private fun Detail.card(key: String = this.key) =
-    MediaCard(
-        server = server,
-        key = key,
-        kind = kind,
-        title = title,
-        subtitle = "",
-        image = null,
-        backdrop = backdrop,
-        meta = "",
-        summary = "",
-        progress = 0f,
-        watched = watched,
-        unwatched = 0uL,
-    )
+private enum class HeroAction {
+    Trailer,
+    Watched,
+    More;
+
+    fun label(d: Detail) =
+        when (this) {
+            Trailer -> "Play trailer"
+            Watched -> if (d.watched) "Mark as unwatched" else "Mark as watched"
+            More -> "More"
+        }
+}
 
 @Composable
 fun DetailScreen(
@@ -127,9 +122,9 @@ fun DetailScreen(
     step: ((key: String) -> Unit)? = null,
     onChanged: () -> Unit,
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val play = LocalPlay.current
+    val actions = rememberItemActions(onChanged)
     var detail by remember { mutableStateOf<Detail?>(null) }
     var loadedFor by remember { mutableStateOf<String?>(null) }
     var carried by remember { mutableStateOf<Detail?>(null) }
@@ -138,6 +133,7 @@ fun DetailScreen(
     var episodes by remember { mutableStateOf<List<MediaCard>>(emptyList()) }
     var episodesOf by remember { mutableStateOf<String?>(null) }
     var related by remember { mutableStateOf<Related?>(null) }
+    var relatedFor by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
     val discover = remember { discoverId() }
     fun fetch(cached: Boolean) =
@@ -185,36 +181,49 @@ fun DetailScreen(
     }
     val d = detail
     val chosen = season ?: d?.season
-    LaunchedEffect(d?.server, d?.kind, d?.showKey ?: d?.key) {
+    LaunchedEffect(d?.server, d?.kind, d?.showKey ?: d?.key, refresh) {
         if (d == null) return@LaunchedEffect
-        io { runCatching { core.related(d.server, d.key) } }.onSuccess { related = it }
+        io { runCatching { core.related(d.server, d.key) } }
+            .onSuccess {
+                related = it
+                relatedFor = d.key
+            }
     }
-    val cast = remember(d?.cast, related) { mergeCast(d?.cast.orEmpty(), related?.showCast.orEmpty()) }
     LaunchedEffect(chosen, refresh) {
         val srv = d?.server
         if (chosen == null || srv == null) return@LaunchedEffect
-        io { runCatching { core.episodes(srv, chosen, true) } }
-            .onSuccess { episodes = it }
-            .onFailure { if (episodesOf != chosen) episodes = emptyList() }
-        episodesOf = chosen
+        if (episodesOf != chosen) {
+            io { runCatching { core.episodes(srv, chosen, true) } }
+                .onSuccess { episodes = it }
+                .onFailure { episodes = emptyList() }
+            episodesOf = chosen
+        }
         io { runCatching { core.episodes(srv, chosen, false) } }.onSuccess { episodes = it }
     }
     val touch = LocalTouch.current
-    LaunchedEffect(d != null) { if (d != null && !touch) runCatching { focus.requestFocus() } }
+    val list = rememberLazyListState()
+    LaunchedEffect(d != null) {
+        if (d == null || touch) return@LaunchedEffect
+        val layout = snapshotFlow { list.layoutInfo }.first { it.totalItemsCount > 0 }
+        val rows = if (d.kind == ItemKind.PERSON) d.rows.size else 0
+        if (rows > 0 && layout.visibleItemsInfo.none { it.key == FIRST_ROW })
+            list.scrollToItem(layout.totalItemsCount - rows, 1 - layout.viewportSize.height)
+        focus.requestFocus()
+    }
     val stepper = step != null && d?.kind == ItemKind.EPISODE && d.showKey != null
     var stepMap by remember { mutableStateOf<Map<String, EpisodeStep>>(emptyMap()) }
     var stepped by remember { mutableStateOf<Step?>(null) }
     val previousFocus = remember { FocusRequester() }
     val nextFocus = remember { FocusRequester() }
     LaunchedEffect(stepper, d?.server, d?.showKey) {
-        val show = d?.showKey
-        if (!stepper || show == null) return@LaunchedEffect
+        if (!stepper) return@LaunchedEffect
+        val show = d.showKey
         io {
                 runCatching { core.episodeSteps(d.server, show, true) }
                     .recoverCatching { core.episodeSteps(d.server, show, false) }
                     .getOrNull()
             }
-            ?.let { list -> stepMap = list.associateBy { it.key } }
+            ?.let { found -> stepMap = found.associateBy { it.key } }
     }
     val target = stepMap[key]
     LaunchedEffect(target) {
@@ -223,7 +232,7 @@ fun DetailScreen(
         val order =
             if (stepped == Step.Next) listOf(n.next to nextFocus, n.previous to previousFocus)
             else listOf(n.previous to previousFocus, n.next to nextFocus)
-        order.firstOrNull { it.first != null }?.let { runCatching { it.second.requestFocus() } }
+        order.firstOrNull { it.first != null }?.second?.requestFocus()
     }
     val steps: @Composable (Modifier) -> Unit = { modifier ->
         EpisodeSteps(target, previousFocus, nextFocus, modifier) { k, f ->
@@ -233,33 +242,33 @@ fun DetailScreen(
     }
     if (d == null) return Message(error ?: "Loading…")
     val isPerson = d.kind == ItemKind.PERSON
-    fun setWatched(on: Boolean) =
-        scope.launch {
-            val result = io {
-                runCatching { core.menuAction(d.server, d.key, if (on) Action.MARK_WATCHED else Action.MARK_UNWATCHED) }
-            }
-            Toast.makeText(context, result.getOrElse { "Could not update: ${it.message}" }, Toast.LENGTH_SHORT).show()
-            if (result.isSuccess) onChanged()
-        }
+    val toggleWatched: () -> Unit = {
+        actions.menuAction(d.server, d.key, if (d.watched) Action.MARK_UNWATCHED else Action.MARK_WATCHED)
+    }
     val window = LocalWindowInfo.current.containerSize
     val portrait = touch && window.width < window.height
     val sideInfo = d.info.isNotEmpty() && (!touch || with(LocalDensity.current) { window.width.toDp() } >= TV_WIDTH)
     val edge = if (portrait) Dims.gutter else Dims.edge
     val screenH = with(LocalDensity.current) { window.height.toDp() }
-    var hint by remember { mutableStateOf("") }
-    val list = rememberLazyListState()
+    var hint by remember { mutableStateOf<HeroAction?>(null) }
+    val onHint = { action: HeroAction, focused: Boolean ->
+        if (focused) hint = action else if (hint == action) hint = null
+    }
     val focusManager = LocalFocusManager.current
     LazyColumn(
-        Modifier.fillMaxSize().onKeyEvent {
-            if (it.type != KeyEventType.KeyDown || it.key != Key.DirectionUp) return@onKeyEvent false
-            if (!focusManager.moveFocus(FocusDirection.Up)) scope.launch { list.animateScrollToItem(0) }
-            true
-        },
+        Modifier.fillMaxSize()
+            .testTag("detail")
+            .then(if (isPerson) Modifier.focusRequester(focus) else Modifier)
+            .onKeyEvent {
+                if (it.type != KeyEventType.KeyDown || it.key != Key.DirectionUp) return@onKeyEvent false
+                if (!focusManager.moveFocus(FocusDirection.Up)) scope.launch { list.animateScrollToItem(0) }
+                true
+            },
         state = list,
         contentPadding = PaddingValues(bottom = 48.dp),
     ) {
         if (portrait)
-            item(key = "hero") {
+            item(key = "hero", contentType = "hero") {
                 Column(Modifier.padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
                         AsyncImage(
@@ -281,7 +290,7 @@ fun DetailScreen(
                         Badges(d)
                         d.playKey?.let { k ->
                             PlayButton(d.playLabel, d.progress, Modifier.padding(top = 6.dp).fillMaxWidth()) {
-                                play(d.card(k))
+                                play(d.server, k)
                             }
                         }
                         if (!isPerson)
@@ -289,7 +298,7 @@ fun DetailScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                RoundActions(d, {}, Modifier, { setWatched(!d.watched) })
+                                RoundActions(d, { _, _ -> }, Modifier, toggleWatched)
                                 Spacer(Modifier.weight(1f))
                                 MediaLine(d)
                             }
@@ -301,7 +310,7 @@ fun DetailScreen(
                 }
             }
         else
-            item(key = "hero") {
+            item(key = "hero", contentType = "hero") {
                 Box(Modifier.fillMaxWidth().heightIn(min = screenH * 0.62f)) {
                     AsyncImage(
                         model = d.backdrop,
@@ -363,16 +372,16 @@ fun DetailScreen(
                             ) {
                                 d.playKey?.let { k ->
                                     PlayButton(d.playLabel, d.progress, Modifier.focusRequester(focus)) {
-                                        play(d.card(k))
+                                        play(d.server, k)
                                     }
                                 }
                                 RoundActions(
                                     d,
-                                    { hint = it },
+                                    onHint,
                                     if (d.playKey == null) Modifier.focusRequester(focus) else Modifier,
-                                    { setWatched(!d.watched) },
+                                    toggleWatched,
                                 )
-                                Text(hint, fontSize = 13.sp, color = Palette.muted, modifier = Modifier.weight(1f))
+                                ActionHint(d, { hint }, Modifier.weight(1f))
                                 MediaLine(d)
                             }
                         if (!sideInfo && d.info.isNotEmpty())
@@ -383,7 +392,7 @@ fun DetailScreen(
                 }
             }
         if (d.summary.isNotEmpty())
-            item(key = "overview") {
+            item(key = "overview", contentType = "overview") {
                 var expanded by remember(d.key) { mutableStateOf(false) }
                 var long by remember(d.key) { mutableStateOf(false) }
                 Column(Modifier.padding(horizontal = edge)) {
@@ -402,7 +411,7 @@ fun DetailScreen(
                 }
             }
         if (d.kind == ItemKind.SHOW && d.seasons.isNotEmpty()) {
-            item(key = "seasons") {
+            item(key = "seasons", contentType = "seasons") {
                 Column(Modifier.padding(horizontal = edge)) {
                     SectionTitle("Episodes")
                     val labels = d.seasons.map { it.title }
@@ -412,11 +421,14 @@ fun DetailScreen(
                     else Box(Modifier.horizontalScroll(rememberScrollState())) { Chips(labels, selected, pick) }
                 }
             }
-            items(episodes, key = { "ep/${it.key}" }) { EpisodeRow(it, edge) { play(it) } }
+            items(episodes, key = { "ep/${it.key}" }, contentType = { "episode" }) {
+                EpisodeRow(it, edge) { play(it.server, it.key) }
+            }
         }
+        val cast = related?.cast?.takeIf { relatedFor == d.key && carried == null } ?: d.cast
         if (cast.isNotEmpty())
-            item(key = "cast") {
-                Shelf("Cast", edge, cast.indices.map { "cast/$it" }) { tracked ->
+            item(key = "cast", contentType = SHELF) {
+                Shelf("Cast", edge, remember(cast.size) { List(cast.size) { "cast/$it" } }) { tracked ->
                     itemsIndexed(cast) { i, p ->
                         CastCard(
                             p,
@@ -430,20 +442,23 @@ fun DetailScreen(
                 }
             }
         if (d.extras.isNotEmpty())
-            item(key = "extras") {
-                Shelf("Trailers & Extras", edge, d.extras.map { it.key }) { tracked ->
+            item(key = "extras", contentType = SHELF) {
+                Shelf("Trailers & Extras", edge, remember(d.extras) { d.extras.map { it.key } }) { tracked ->
                     itemsIndexed(d.extras, key = { _, e -> e.key }) { i, e ->
-                        MediaTile(e, wide = true, Modifier.tracked(e.key, i)) { play(e) }
+                        MediaTile(e, wide = true, Modifier.tracked(e.key, i)) { play(e.server, e.key) }
                     }
                 }
             }
-        itemsIndexed(if (isPerson) d.rows else related?.rows.orEmpty(), key = { i, _ -> "related/$i" }) { _, row ->
-            Shelf(row.title, edge, row.cards.map { "${it.server}/${it.key}" }) { tracked ->
-                itemsIndexed(row.cards, key = { _, c -> "${c.server}/${c.key}" }) { i, c ->
-                    MediaTile(c, wide = false, Modifier.tracked("${c.server}/${c.key}", i)) { open(c) }
+        itemsIndexed(
+            if (isPerson) d.rows else related?.rows.orEmpty(),
+            key = { i, _ -> "related/$i" },
+            contentType = { _, _ -> SHELF },
+        ) { _, row ->
+            Shelf(row.title, edge, remember(row.cards) { row.cards.map { it.id } }) { tracked ->
+                itemsIndexed(row.cards, key = { _, c -> c.id }) { i, c ->
+                    MediaTile(c, wide = false, Modifier.tracked(c.id, i)) { open(c) }
                 }
-                if (row.more && row.key.isNotEmpty())
-                    item(key = "see-all") { SeeAll(wide = false, dim = false) { openRow(row) } }
+                if (row.more && row.key.isNotEmpty()) item(key = "see-all") { SeeAll(wide = false) { openRow(row) } }
             }
         }
     }
@@ -557,21 +572,29 @@ private fun MediaLine(d: Detail) {
 @Composable
 private fun RoundActions(
     d: Detail,
-    onHint: (String) -> Unit,
+    onHint: (HeroAction, Boolean) -> Unit,
     modifier: Modifier = Modifier,
     toggleWatched: () -> Unit,
 ) {
     val play = LocalPlay.current
     val menu = LocalCardMenu.current
-    d.trailerKey?.let { t -> RoundAction(Glyph.Movie, "Play trailer", onHint) { play(d.card(t)) } }
+    d.trailerKey?.let { t -> RoundAction(HeroAction.Trailer, Glyph.Movie, d, onHint) { play(d.server, t) } }
     if (d.canMarkWatched)
         RoundAction(
+            HeroAction.Watched,
             if (d.watched) Glyph.Remove else Glyph.Check,
-            if (d.watched) "Mark as unwatched" else "Mark as watched",
+            d,
             onHint,
             onClick = toggleWatched,
         )
-    RoundAction(Glyph.MoreVert, "More", onHint, modifier) { menu?.invoke(d.card()) }
+    RoundAction(HeroAction.More, Glyph.MoreVert, d, onHint, modifier) {
+        menu?.invoke(MenuTarget(d.server, d.key, d.kind, d.title, ""))
+    }
+}
+
+@Composable
+private fun ActionHint(d: Detail, hint: () -> HeroAction?, modifier: Modifier) {
+    Text(hint()?.label(d).orEmpty(), fontSize = 13.sp, color = Palette.muted, modifier = modifier)
 }
 
 @Composable
@@ -695,12 +718,14 @@ private fun PlayButton(label: String, progress: Float, modifier: Modifier, onCli
 
 @Composable
 private fun RoundAction(
+    action: HeroAction,
     glyph: Glyph,
-    label: String,
-    onHint: (String) -> Unit,
+    d: Detail,
+    onHint: (HeroAction, Boolean) -> Unit,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val label = action.label(d)
     if (LocalTouch.current)
         return Tap(
             onClick,
@@ -713,7 +738,7 @@ private fun RoundAction(
         }
     FocusSurface(
         onClick,
-        modifier.size(48.dp).onFocusChanged { if (it.isFocused) onHint(label) else if (!it.hasFocus) onHint("") },
+        modifier.size(48.dp).onFocusChanged { onHint(action, it.isFocused) },
         CircleShape,
         Palette.tint(0.08f),
         Palette.text,
@@ -728,7 +753,7 @@ private fun RoundAction(
 private fun EpisodeRow(card: MediaCard, edge: Dp, onClick: () -> Unit) {
     val menu = LocalCardMenu.current
     val look = LocalAppearance.current
-    val onLongClick = menu?.let { { it(card) } }
+    val onLongClick = menu?.let { { it(card.menuTarget) } }
     val modifier = Modifier.padding(horizontal = edge - 6.dp, vertical = 2.dp).fillMaxWidth()
     val content: @Composable BoxScope.() -> Unit = {
         Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -838,23 +863,7 @@ private fun CastCard(p: CastMember, onClick: (() -> Unit)?, modifier: Modifier) 
             if (onClick != null)
                 Tap(onClick, Modifier.size(120.dp), shape, Palette.surface, Palette.text, content = photo)
             else Box(Modifier.size(120.dp).clip(shape).background(Palette.surface), content = photo)
-        } else
-            Surface(
-                onClick = onClick ?: {},
-                modifier = modifier.size(120.dp),
-                shape = ClickableSurfaceDefaults.shape(shape),
-                colors =
-                    ClickableSurfaceDefaults.colors(
-                        containerColor = Palette.surface,
-                        focusedContainerColor = Palette.surface,
-                    ),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-                border =
-                    ClickableSurfaceDefaults.border(
-                        focusedBorder = Border(BorderStroke(2.5.dp, Palette.text), shape = shape)
-                    ),
-                content = photo,
-            )
+        } else PosterSurface(onClick ?: {}, modifier.size(120.dp), shape, content = photo)
         Text(
             p.name,
             fontSize = 13.sp,

@@ -128,6 +128,12 @@ struct Inner {
     progress_unread: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    pub entry: Entry,
+    pub can_run: bool,
+}
+
 #[derive(Default)]
 struct Shared {
     entries: Vec<Entry>,
@@ -144,6 +150,12 @@ struct Shared {
     save_queue: bool,
     save_progress: bool,
     shutdown: bool,
+}
+
+impl Shared {
+    fn can_run(&self, e: &Entry) -> bool {
+        e.state == State::Queued && !e.removing && self.servers.contains_key(&e.server)
+    }
 }
 
 enum Job {
@@ -416,13 +428,15 @@ impl Downloads {
         });
     }
 
-    pub fn snapshot(&self) -> Vec<Entry> {
-        self.inner
-            .lock()
-            .entries
+    pub fn snapshot(&self) -> Vec<Listed> {
+        let s = self.inner.lock();
+        s.entries
             .iter()
             .filter(|e| !e.removing)
-            .cloned()
+            .map(|e| Listed {
+                can_run: s.can_run(e),
+                entry: e.clone(),
+            })
             .collect()
     }
 
@@ -797,9 +811,7 @@ impl Inner {
                 s.replay_at = Some(now + s.replay_backoff);
             }
         }
-        let i = s.entries.iter().position(|e| {
-            e.state == State::Queued && !e.removing && s.servers.contains_key(&e.server)
-        })?;
+        let i = s.entries.iter().position(|e| s.can_run(e))?;
         let e = &mut s.entries[i];
         e.state = State::Downloading;
         e.error.clear();

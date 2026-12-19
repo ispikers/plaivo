@@ -1,5 +1,5 @@
 use crate::first;
-use crate::plex::{Hub, Item, ItemKind, MarkerKind};
+use crate::plex::{DISCOVER_ID, Hub, Item, ItemKind, MarkerKind, Server};
 use crate::prefs::{LanguagePrefs, LanguageRule, SubtitleMode};
 use crate::store;
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,7 @@ pub const DENSITY_LABELS: [&str; DENSITY_MAX as usize] =
     ["Smallest", "Small", "Medium", "Large", "Largest"];
 pub const SKIP_DELAY_MAX: i32 = 15;
 const AUTO_SKIP_NOTICE: f64 = 7.0;
+const SKIP_END_GUARD: f64 = 1.0;
 pub const SUBTITLE_COLORS: [(&str, &str); 4] = [
     ("FFFFFF", "White"),
     ("FFFF00", "Yellow"),
@@ -174,6 +175,18 @@ pub fn seek_cancels_auto_skip(to: f64, start: f64, end: f64, auto_at: f64) -> bo
 pub fn auto_skip_notice_at(start: f64, auto_at: f64) -> f64 {
     let earliest = if auto_at > start { start } else { 0.0 };
     (auto_at - AUTO_SKIP_NOTICE).max(earliest)
+}
+
+pub fn skip_button_shown(t: f64, start: f64, end: f64) -> bool {
+    t >= start && t < end - SKIP_END_GUARD
+}
+
+pub fn auto_skip_notice_shown(t: f64, notice: f64, auto_at: f64, end: f64) -> bool {
+    t >= notice && t < auto_at && auto_at < end - SKIP_END_GUARD
+}
+
+pub fn auto_skip_due(t: f64, auto_at: f64, end: f64) -> bool {
+    t >= auto_at && t < end - SKIP_END_GUARD
 }
 
 pub fn countdown_left(seconds: u32, time: f64, anchor: &mut Option<f64>) -> f64 {
@@ -331,6 +344,11 @@ impl HomeClock {
     pub fn shown(self, fullscreen: bool) -> bool {
         self == HomeClock::Always || (self == HomeClock::Fullscreen && fullscreen)
     }
+}
+
+pub trait LibrarySection {
+    fn id(&self) -> &str;
+    fn server(&self) -> &str;
 }
 
 pub fn rank_in(order: &[String], key: &str) -> usize {
@@ -602,6 +620,47 @@ impl Settings {
         self.hidden_servers.iter().any(|k| k == id)
     }
 
+    pub fn home_id<'a>(&'a self, servers: &'a [Server], signed_in: bool) -> Option<&'a str> {
+        let home = self.home_server.as_str();
+        let known = (home == DISCOVER_ID && signed_in) || servers.iter().any(|s| s.id == home);
+        Some(home)
+            .filter(|id| known && !self.server_hidden(id))
+            .or_else(|| {
+                servers
+                    .iter()
+                    .find(|s| !self.server_hidden(&s.id))
+                    .map(|s| s.id.as_str())
+            })
+            .or_else(|| servers.first().map(|s| s.id.as_str()))
+    }
+
+    pub fn sections_in_order<'a, S: LibrarySection>(
+        &self,
+        servers: &'a [Server],
+        sections: &'a [S],
+        all: bool,
+    ) -> Vec<(&'a Server, Vec<&'a S>)> {
+        let home = servers
+            .iter()
+            .find(|s| s.id == self.home_server)
+            .or(servers.first())
+            .map(|s| s.id.as_str());
+        let mut order: Vec<&Server> = servers.iter().collect();
+        order.sort_by_key(|s| Some(s.id.as_str()) != home);
+        order
+            .into_iter()
+            .map(|srv| {
+                let mut rows: Vec<&S> = sections
+                    .iter()
+                    .filter(|x| x.server() == srv.id && (all || !self.library_hidden(x.id())))
+                    .collect();
+                rows.sort_by_key(|x| self.library_rank(x.id()));
+                (srv, rows)
+            })
+            .filter(|(_, rows)| !rows.is_empty())
+            .collect()
+    }
+
     pub fn set_server_hidden(&mut self, server: &str, hidden: bool) {
         self.hidden_servers.retain(|k| k != server);
         self.hidden_libraries
@@ -842,6 +901,109 @@ mod tests {
         let credits = |to| seek_cancels_auto_skip(to, 1200.0, 1300.0, 1215.0);
         assert!(!credits(1199.0));
         assert!(credits(1205.0));
+    }
+
+    struct Lib(&'static str, &'static str);
+
+    impl LibrarySection for Lib {
+        fn id(&self) -> &str {
+            self.0
+        }
+        fn server(&self) -> &str {
+            self.1
+        }
+    }
+
+    fn servers(ids: &[&str]) -> Vec<Server> {
+        ids.iter()
+            .map(|id| Server {
+                id: (*id).into(),
+                name: id.to_uppercase(),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn home_falls_back_to_the_first_shown_server() {
+        let all = servers(&["home-a", "home-b"]);
+        let mut s = Settings {
+            home_server: "home-b".into(),
+            ..Default::default()
+        };
+        assert_eq!(s.home_id(&all, false), Some("home-b"));
+        s.hidden_servers = vec!["home-b".into()];
+        assert_eq!(s.home_id(&all, false), Some("home-a"));
+        s.hidden_servers = vec!["home-a".into(), "home-b".into()];
+        assert_eq!(s.home_id(&all, false), Some("home-a"));
+        s.home_server = DISCOVER_ID.into();
+        assert_eq!(s.home_id(&all, true), Some(DISCOVER_ID));
+        assert_eq!(s.home_id(&[], false), None);
+    }
+
+    #[test]
+    fn sections_group_by_server_id_home_first_ranked_and_filtered() {
+        let mut all = servers(&["order-a", "order-b", "order-c"]);
+        all[1].name = all[0].name.clone();
+        let libs = [
+            Lib("order-a/1", "order-a"),
+            Lib("order-b/1", "order-b"),
+            Lib("order-a/2", "order-a"),
+            Lib("order-b/2", "order-b"),
+            Lib("order-c/1", "order-c"),
+        ];
+        let s = Settings {
+            home_server: "order-b".into(),
+            library_order: vec!["order-b/2".into(), "order-a/2".into()],
+            hidden_libraries: vec!["order-a/1".into()],
+            ..Default::default()
+        };
+        let ids = |all_libs| {
+            s.sections_in_order(&all, &libs, all_libs)
+                .into_iter()
+                .map(|(srv, rows)| {
+                    (
+                        srv.id.as_str(),
+                        rows.iter().map(|l| l.0).collect::<Vec<_>>(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(false),
+            [
+                ("order-b", vec!["order-b/2", "order-b/1"]),
+                ("order-a", vec!["order-a/2"]),
+                ("order-c", vec!["order-c/1"]),
+            ]
+        );
+        assert_eq!(
+            ids(true),
+            [
+                ("order-b", vec!["order-b/2", "order-b/1"]),
+                ("order-a", vec!["order-a/2", "order-a/1"]),
+                ("order-c", vec!["order-c/1"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn skip_windows_close_a_second_before_the_marker_ends() {
+        let button = |t| skip_button_shown(t, 60.0, 90.0);
+        assert_eq!(
+            [59.0, 60.0, 88.9, 89.0].map(button),
+            [false, true, true, false]
+        );
+        let notice = |t, at| auto_skip_notice_shown(t, 53.0, at, 90.0);
+        assert_eq!(
+            [(52.0, 60.0), (53.0, 60.0), (60.0, 60.0), (80.0, 89.0)].map(|(t, at)| notice(t, at)),
+            [false, true, false, false]
+        );
+        let due = |t| auto_skip_due(t, 60.0, 90.0);
+        assert_eq!(
+            [59.0, 60.0, 88.9, 89.0].map(due),
+            [false, true, true, false]
+        );
     }
 
     #[test]

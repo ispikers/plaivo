@@ -1,10 +1,10 @@
 use crate::app::{Category, Choice, Nav, Plaivo, join};
-use crate::plex::QUALITIES;
+use crate::plex::{self, QUALITIES};
 use crate::settings::PlaybackRule;
 use crate::shaders;
 use crate::ui::item_menu::Pick;
 use crate::ui::language_rules::{card, column, rule_buttons, rule_columns, toggle};
-use crate::ui::settings::{note, quality_label};
+use crate::ui::settings::note;
 use crate::ui::theme::{self, Icon};
 use crate::ui::widgets::{icon, nav_row, row, section};
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px};
@@ -21,8 +21,9 @@ fn rule_detail(r: &PlaybackRule) -> String {
         r.shader
             .as_deref()
             .map_or(String::new(), |s| format!("Shader: {}", shaders::name(s))),
-        r.quality
-            .map_or(String::new(), |q| format!("Quality: {}", quality_label(q))),
+        r.quality.map_or(String::new(), |q| {
+            format!("Quality: {}", plex::quality_label(q, None))
+        }),
     ]);
     if detail.is_empty() {
         "Uses your defaults".into()
@@ -167,7 +168,10 @@ impl Plaivo {
                 )
                 .collect();
         }
-        let default = format!("Default · {}", quality_label(self.settings.quality));
+        let default = format!(
+            "Default · {}",
+            plex::quality_label(self.settings.quality, None)
+        );
         std::iter::once(choice(RULE_DEFAULT.into(), default, r.quality.is_none()))
             .chain(std::iter::once(choice(
                 "0".into(),
@@ -177,7 +181,7 @@ impl Plaivo {
             .chain(QUALITIES.iter().map(|q| {
                 choice(
                     q.kbps.to_string(),
-                    quality_label(q.kbps),
+                    plex::quality_label(q.kbps, None),
                     r.quality == Some(q.kbps),
                 )
             }))

@@ -37,9 +37,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import uniffi.plaivo_ffi.Card as MediaCard
 import uniffi.plaivo_ffi.WatchCommand
 import uniffi.plaivo_ffi.WatchConnection
 import uniffi.plaivo_ffi.WatchListener
@@ -138,13 +136,13 @@ object Watch : WatchListener {
         background.launch { runCatching { core.watchJoin(code, create) }.onFailure { main.post { toast(it.message) } } }
     }
 
-    fun share(card: MediaCard) {
+    fun share(server: String, key: String) {
         val create = !inRoom && state?.connection != WatchConnection.CONNECTING
         if (create) roomCode = null
         background.launch {
             runCatching {
                     if (create) core.watchCreate()
-                    core.watchShare(card.server, card.key)
+                    core.watchShare(server, key)
                 }
                 .onFailure { main.post { toast(it.message) } }
         }
@@ -165,10 +163,7 @@ object Watch : WatchListener {
         val p = player
         if (p != null) return if (p.started()) p.watch(b) else Unit
         App.instance.startActivity(
-            Intent(App.instance, PlayerActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra("server", b.server)
-                .putExtra("key", b.key)
+            PlayerActivity.intent(App.instance, b.server, b.key).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }
 
@@ -238,13 +233,9 @@ fun WatchTogetherScreen() {
     val connection = s?.connection ?: WatchConnection.IDLE
     val anchor = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
-    val layout =
-        listOf(connection, s?.host, s?.media, s?.adjustable, Watch.item, Watch.mismatch, s?.peers?.map { it.peerId })
-    val hadFocus = remember(layout) { focused }
-    LaunchedEffect(layout) {
-        if (!hadFocus) return@LaunchedEffect
-        delay(50)
-        if (!focused) runCatching { anchor.requestFocus() }
+    if (!touch) {
+        val hadFocus = remember(s, Watch.item, Watch.mismatch, Watch.rooms) { focused }
+        LaunchedEffect(s, Watch.item, Watch.mismatch, Watch.rooms) { if (hadFocus && !focused) anchor.requestFocus() }
     }
     var code by rememberSaveable { mutableStateOf("") }
     fun join() {
@@ -283,13 +274,12 @@ fun WatchTogetherScreen() {
                         else "Waiting for the host to pick something."
                     )
                 } else {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SettingsRow(Glyph.PlayCircle, media, s.status, Modifier.weight(1f), onClick = Watch::open)
-                        if (Watch.item != null) ActionButton("Open party", Watch::open)
-                    }
+                    SettingsRow(
+                        Glyph.PlayCircle,
+                        media,
+                        s.status,
+                        onClick = if (Watch.item != null) Watch::open else null,
+                    )
                     Watch.mismatch?.let { m ->
                         SettingsRow(
                             Glyph.Info,

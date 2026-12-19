@@ -2809,6 +2809,34 @@ pub fn fmt_bitrate(kbps: u64) -> String {
     }
 }
 
+pub fn quality_label(kbps: u32, original: Option<&str>) -> String {
+    match (Quality::find(kbps), original) {
+        (Some(q), _) => format!("{} · {}", q.label, fmt_bitrate(u64::from(q.kbps))),
+        (None, Some(source)) => format!("Original · {source}"),
+        (None, None) => "Original".into(),
+    }
+}
+
+pub const SPEEDS: [f64; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+
+pub fn speed_label(speed: f64) -> String {
+    if speed == 1.0 {
+        "Normal".into()
+    } else {
+        format!("{speed}×")
+    }
+}
+
+pub fn channel_layout(channels: u32) -> String {
+    match channels {
+        1 => "Mono".into(),
+        2 => "Stereo".into(),
+        6 => "5.1".into(),
+        8 => "7.1".into(),
+        n => format!("{n}ch"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3378,6 +3406,24 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Item>(&json).unwrap().kind,
             ItemKind::Season
+        );
+    }
+
+    #[test]
+    fn quality_speed_and_channel_labels() {
+        assert_eq!(quality_label(8000, Some("x")), "1080p (Low) · 8 Mbps");
+        assert_eq!(
+            quality_label(0, Some("4K · 60 Mbps")),
+            "Original · 4K · 60 Mbps"
+        );
+        assert_eq!(quality_label(1234, None), "Original");
+        assert_eq!(
+            SPEEDS.map(speed_label)[..],
+            ["0.5×", "0.75×", "Normal", "1.25×", "1.5×", "1.75×", "2×"]
+        );
+        assert_eq!(
+            [1, 2, 6, 8, 3].map(channel_layout),
+            ["Mono", "Stereo", "5.1", "7.1", "3ch"]
         );
     }
 

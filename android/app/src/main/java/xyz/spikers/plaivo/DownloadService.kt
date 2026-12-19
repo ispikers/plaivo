@@ -24,14 +24,16 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val list = DownloadQueue.entries.value
+        val shown = Shown.of(list)
         val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-        val started = runCatching { ServiceCompat.startForeground(this, NOTIFICATION, notification(this, list), type) }
+        val started = runCatching { ServiceCompat.startForeground(this, NOTIFICATION, notification(this, shown), type) }
         started.exceptionOrNull()?.let {
             blocked = true
             android.util.Log.w("Plaivo", "download service could not enter the foreground: $it")
             stopSelf()
             return START_NOT_STICKY
         }
+        posted = shown
         running = this
         if (intent?.action == PAUSE) background.launch { core.pauseAllDownloads() } else if (!active(list)) stopSelf()
         return START_NOT_STICKY
@@ -44,7 +46,22 @@ class DownloadService : Service() {
 
     override fun onDestroy() {
         running = null
+        posted = null
         super.onDestroy()
+    }
+
+    private data class Shown(val title: String, val percent: Int?, val waiting: Int) {
+        companion object {
+            fun of(list: List<Download>): Shown {
+                val current = list.firstOrNull { it.state == DownloadState.DOWNLOADING }
+                return Shown(
+                    current?.let { listOf(it.title, it.subtitle).filter(String::isNotEmpty).joinToString(" · ") }
+                        ?: "Waiting to download",
+                    current?.takeIf { it.total > 0uL }?.let { (it.bytes * 100uL / it.total).toInt() },
+                    list.count { it.state == DownloadState.QUEUED },
+                )
+            }
+        }
     }
 
     companion object {
@@ -54,7 +71,27 @@ class DownloadService : Service() {
 
         @Volatile private var running: DownloadService? = null
 
+        @Volatile private var posted: Shown? = null
+
         @Volatile private var blocked = false
+
+        private val pause by lazy {
+            PendingIntent.getService(
+                App.instance,
+                0,
+                Intent(App.instance, DownloadService::class.java).setAction(PAUSE),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+
+        private val open by lazy {
+            PendingIntent.getActivity(
+                App.instance,
+                0,
+                Intent(App.instance, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
 
         fun unblock() {
             blocked = false
@@ -88,46 +125,28 @@ class DownloadService : Service() {
                                     "download service not started until the app is opened again: $it",
                                 )
                             }
+                else -> post(context, Shown.of(list))
+            }
+        }
+
+        private fun post(context: Context, shown: Shown) {
+            val allowed =
                 Build.VERSION.SDK_INT < 33 ||
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-                        PackageManager.PERMISSION_GRANTED ->
-                    NotificationManagerCompat.from(context).notify(NOTIFICATION, notification(context, list))
-            }
+                        PackageManager.PERMISSION_GRANTED
+            if (shown == posted || !allowed) return
+            NotificationManagerCompat.from(context).notify(NOTIFICATION, notification(context, shown))
+            posted = shown
         }
 
-        private fun active(list: List<Download>): Boolean {
-            val servers by lazy { core.servers().map { it.id }.toSet() }
-            return list.any {
-                it.state == DownloadState.DOWNLOADING || (it.state == DownloadState.QUEUED && it.server in servers)
-            }
-        }
+        private fun active(list: List<Download>) = list.any { it.state == DownloadState.DOWNLOADING || it.canRun }
 
-        private fun notification(context: Context, list: List<Download>): Notification {
-            val current = list.firstOrNull { it.state == DownloadState.DOWNLOADING }
-            val waiting = list.count { it.state == DownloadState.QUEUED }
-            val percent = current?.takeIf { it.total > 0uL }?.let { (it.bytes * 100uL / it.total).toInt() }
-            val pause =
-                PendingIntent.getService(
-                    context,
-                    0,
-                    Intent(context, DownloadService::class.java).setAction(PAUSE),
-                    PendingIntent.FLAG_IMMUTABLE,
-                )
-            val open =
-                PendingIntent.getActivity(
-                    context,
-                    0,
-                    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
-                    PendingIntent.FLAG_IMMUTABLE,
-                )
-            return NotificationCompat.Builder(context, CHANNEL)
+        private fun notification(context: Context, shown: Shown): Notification =
+            NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle(
-                    current?.let { listOf(it.title, it.subtitle).filter(String::isNotEmpty).joinToString(" · ") }
-                        ?: "Waiting to download"
-                )
-                .setContentText(if (waiting > 0) "$waiting more in the queue" else null)
-                .setProgress(100, percent ?: 0, percent == null)
+                .setContentTitle(shown.title)
+                .setContentText(if (shown.waiting > 0) "${shown.waiting} more in the queue" else null)
+                .setProgress(100, shown.percent ?: 0, shown.percent == null)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
@@ -135,6 +154,5 @@ class DownloadService : Service() {
                 .addAction(android.R.drawable.ic_media_pause, "Pause all", pause)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .build()
-        }
     }
 }

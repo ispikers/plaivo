@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import uniffi.plaivo_ffi.JellyfinProbe
 import uniffi.plaivo_ffi.PlaivoException
@@ -67,8 +69,10 @@ private val ERROR = Color(0xFFFF8A80)
 private val FORM_WIDTH = 520.dp
 
 @Composable
-fun AddServerScreen(onBack: (() -> Unit)?, onAdded: (String) -> Unit) {
+fun AddServerScreen(onBack: (() -> Unit)?, takeFocus: Boolean, onAdded: (name: String) -> Unit, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val added by rememberUpdatedState(onAdded)
+    val done by rememberUpdatedState(onDone)
     var address by rememberSaveable { mutableStateOf("") }
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -83,8 +87,8 @@ fun AddServerScreen(onBack: (() -> Unit)?, onAdded: (String) -> Unit) {
     val passwordFocus = remember { FocusRequester() }
     val touch = LocalTouch.current
     if (onBack != null) BackHandler(onBack = onBack)
-    LaunchedEffect(Unit) { runCatching { addressFocus.requestFocus() } }
-    LaunchedEffect(found) { if (found != null) runCatching { userFocus.requestFocus() } }
+    LaunchedEffect(Unit) { if (takeFocus) addressFocus.requestFocus() }
+    LaunchedEffect(found) { if (found != null) userFocus.requestFocus() }
     fun attemptJob(block: suspend () -> Unit) {
         job?.cancel()
         val mine = ++attempt
@@ -105,6 +109,18 @@ fun AddServerScreen(onBack: (() -> Unit)?, onAdded: (String) -> Unit) {
                 }
             }
     }
+    suspend fun add(server: JellyfinProbe, call: () -> Boolean): Boolean {
+        var saved = false
+        try {
+            return io { call().also { saved = it } }
+        } finally {
+            // core saves the server even when this attempt was cancelled, by Back or a newer attempt
+            if (saved) {
+                added(server.name)
+                if (scope.isActive) done()
+            }
+        }
+    }
     fun probe() {
         if (address.isBlank()) return
         found = null
@@ -117,8 +133,10 @@ fun AddServerScreen(onBack: (() -> Unit)?, onAdded: (String) -> Unit) {
             return
         }
         attemptJob {
-            io { core.jellyfinSignIn(server, username, password) }
-            onAdded(server.name)
+            add(server) {
+                core.jellyfinSignIn(server, username, password)
+                true
+            }
         }
     }
     fun quickConnect() {
@@ -129,8 +147,7 @@ fun AddServerScreen(onBack: (() -> Unit)?, onAdded: (String) -> Unit) {
             busy = false
             do {
                 delay(QUICK_CONNECT_POLL_MS)
-            } while (!io { core.jellyfinQuickConnectPoll(server, qc.secret) })
-            onAdded(server.name)
+            } while (!add(server) { core.jellyfinQuickConnectPoll(server, qc.secret) })
         }
     }
     Column(
@@ -173,6 +190,7 @@ fun AddServerScreen(onBack: (() -> Unit)?, onAdded: (String) -> Unit) {
                 ::probe,
                 Modifier.focusRequester(addressFocus),
                 height = fieldHeight,
+                readOnly = busy,
             )
         }
         if (touch) {
@@ -182,7 +200,7 @@ fun AddServerScreen(onBack: (() -> Unit)?, onAdded: (String) -> Unit) {
         } else
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 addressField()
-                ActionButton("Connect", ::probe)
+                ActionButton("Connect", ::probe, enabled = !busy)
             }
         found?.let { server ->
             SettingsRow(Glyph.Server, server.name, "Jellyfin ${server.version} · ${server.uri}") {
@@ -221,8 +239,8 @@ fun AddServerScreen(onBack: (() -> Unit)?, onAdded: (String) -> Unit) {
                 ActionButton("Use Quick Connect", ::quickConnect, Modifier.fillMaxWidth(), !busy)
             } else
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ActionButton("Sign in", ::signIn)
-                    ActionButton("Use Quick Connect", ::quickConnect)
+                    ActionButton("Sign in", ::signIn, enabled = !busy)
+                    ActionButton("Use Quick Connect", ::quickConnect, enabled = !busy)
                 }
             code?.let {
                 Text(
@@ -250,11 +268,13 @@ fun Field(
     modifier: Modifier = Modifier,
     password: Boolean = false,
     height: Dp = 44.dp,
+    readOnly: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
     BasicTextField(
         value = value,
         onValueChange = onChange,
+        readOnly = readOnly,
         singleLine = true,
         textStyle = TextStyle(fontSize = 16.sp, color = Palette.text),
         cursorBrush = SolidColor(Palette.text),

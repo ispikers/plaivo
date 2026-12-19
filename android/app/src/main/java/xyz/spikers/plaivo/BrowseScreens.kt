@@ -32,10 +32,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -52,16 +50,16 @@ import androidx.compose.material3.Text as M3Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,9 +82,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import uniffi.plaivo_ffi.Card as MediaCard
 import uniffi.plaivo_ffi.HubList
 import uniffi.plaivo_ffi.LetterStart
@@ -97,27 +95,40 @@ import uniffi.plaivo_ffi.Sort
 import uniffi.plaivo_ffi.gridColumns
 import uniffi.plaivo_ffi.librarySorts
 
-private const val PAGE = 120uL
+private const val PAGE = 120
+private const val PREFETCH = 30
 private const val SEARCH_DEBOUNCE_MS = 500L
 private val TOUCH_POSTER = 150.dp
 private const val GRID_HEADER = "header"
 
+private fun gridKeys(ids: List<String>) = listOf(GRID_HEADER) + ids
+
+private fun cardKeys(cards: List<MediaCard>) = gridKeys(cards.map { it.id })
+
+@Composable
+private fun posterFocus(keys: List<String>, focusFirst: Boolean): KeptFocus {
+    val first = remember { FocusRequester() }
+    val any = keys.size > 1
+    if (focusFirst) LaunchedEffect(any) { if (any) first.requestFocus() }
+    val (tracked, restore) = keepFocus(keys, restoreFrom = enterFromSide)
+    val item: Modifier.(String, Int) -> Modifier =
+        remember(tracked) { { key, index -> (if (index == 1) focusRequester(first) else this).tracked(key, index) } }
+    return KeptFocus(item, restore)
+}
+
 @Composable
 private fun PosterGrid(
-    cards: List<MediaCard>,
+    cards: List<MediaCard?>,
+    keys: List<String>,
     play: (MediaCard) -> Unit,
     header: @Composable () -> Unit,
-    onNearEnd: () -> Unit = {},
     focusFirst: Boolean = false,
     refreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
     state: LazyGridState = rememberLazyGridState(),
 ) {
-    if (LocalTouch.current) return TouchPosterGrid(cards, play, header, onNearEnd, refreshing, onRefresh, state)
-    val first = remember { FocusRequester() }
-    if (focusFirst) LaunchedEffect(cards.isNotEmpty()) { if (cards.isNotEmpty()) runCatching { first.requestFocus() } }
-    val (tracked, restore) =
-        keepFocus(listOf(GRID_HEADER) + cards.map { "${it.server}/${it.key}" }, restoreFrom = enterFromSide)
+    if (LocalTouch.current) return TouchPosterGrid(cards, keys, play, header, refreshing, onRefresh, state)
+    val (tracked, restore) = posterFocus(keys, focusFirst)
     LazyVerticalGrid(
         columns = GridCells.FixedSize(Dims.poster * LocalCardScale.current + LocalAppearance.current.gap),
         state = state,
@@ -128,19 +139,10 @@ private fun PosterGrid(
         item(span = { GridItemSpan(maxLineSpan) }) {
             Box(Modifier.padding(start = 7.dp).tracked(GRID_HEADER, 0)) { header() }
         }
-        itemsIndexed(cards, key = { _, c -> "${c.server}/${c.key}" }) { i, card ->
-            if (i >= cards.size - 30) LaunchedEffect(cards.size) { onNearEnd() }
+        items(cards.size, key = { keys[it + 1] }) { i ->
+            val card = cards[i]
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                MediaTile(
-                    card,
-                    wide = false,
-                    (if (i == 0) Modifier.focusRequester(first) else Modifier).tracked(
-                        "${card.server}/${card.key}",
-                        i + 1,
-                    ),
-                ) {
-                    play(card)
-                }
+                MediaTile(card, wide = false, Modifier.tracked(keys[i + 1], i + 1)) { card?.let(play) }
             }
         }
     }
@@ -155,10 +157,10 @@ internal fun touchColumns(width: Dp): Int {
 
 @Composable
 private fun TouchPosterGrid(
-    cards: List<MediaCard>,
+    cards: List<MediaCard?>,
+    keys: List<String>,
     play: (MediaCard) -> Unit,
     header: @Composable () -> Unit,
-    onNearEnd: () -> Unit,
     refreshing: Boolean,
     onRefresh: (() -> Unit)?,
     state: LazyGridState,
@@ -175,9 +177,9 @@ private fun TouchPosterGrid(
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) { header() }
-                itemsIndexed(cards, key = { _, c -> "${c.server}/${c.key}" }) { i, card ->
-                    if (i >= cards.size - 30) LaunchedEffect(cards.size) { onNearEnd() }
-                    MediaTile(card, wide = false, Modifier.fillMaxWidth()) { play(card) }
+                items(cards.size, key = { keys[it + 1] }) { i ->
+                    val card = cards[i]
+                    MediaTile(card, wide = false, Modifier.fillMaxWidth()) { card?.let(play) }
                 }
             }
         }
@@ -363,8 +365,8 @@ private fun TouchRow(row: MediaRow, open: (MediaCard) -> Unit, openRow: (MediaRo
             contentPadding = PaddingValues(horizontal = Dims.gutter),
             horizontalArrangement = Arrangement.spacedBy(LocalAppearance.current.gap),
         ) {
-            items(row.cards, key = { "${it.server}/${it.key}" }) { card ->
-                MediaTile(card, row.wide) { if (row.resume) playNow(card) else open(card) }
+            items(row.cards, key = { it.id }) { card ->
+                MediaTile(card, row.wide) { if (row.resume) playNow(card.server, card.key) else open(card) }
             }
         }
     }
@@ -391,7 +393,7 @@ fun HubListScreen(server: String, key: String, title: String, open: (MediaCard) 
     val cards =
         remember(l, sort) {
             val order = l?.sorts?.firstOrNull { it.sort == sort }?.order
-            (order?.map { l.cards[it.toInt()] } ?: l?.cards.orEmpty()).distinctBy { "${it.server}/${it.key}" }
+            (order?.map { l.cards[it.toInt()] } ?: l?.cards.orEmpty()).distinctBy { it.id }
         }
     val status =
         error
@@ -403,6 +405,7 @@ fun HubListScreen(server: String, key: String, title: String, open: (MediaCard) 
     val labels = remember(l) { l?.sorts?.map { it.label }.orEmpty() }
     PosterGrid(
         cards,
+        remember(cards) { cardKeys(cards) },
         open,
         focusFirst = true,
         refreshing = refreshing,
@@ -431,6 +434,84 @@ fun CollectionScreen(server: String, key: String, title: String, open: (MediaCar
     }
 }
 
+private data class Wanted(val reloads: Int, val page: Int, val visible: IntRange)
+
+@Stable
+private class PagedCards(private val server: String, private val key: String, private val listing: Listing) {
+    var cards by mutableStateOf<List<MediaCard?>>(emptyList())
+        private set
+
+    var total by mutableIntStateOf(-1)
+        private set
+
+    var error by mutableStateOf<String?>(null)
+        private set
+
+    var refreshing by mutableStateOf(false)
+        private set
+
+    private var reloads by mutableIntStateOf(0)
+    private val loaded = HashSet<Int>()
+
+    fun reload() {
+        refreshing = true
+        loaded.clear()
+        reloads++
+    }
+
+    suspend fun load(visible: () -> IntRange) {
+        var failed: Wanted? = null
+        while (true) {
+            val wanted =
+                snapshotFlow {
+                        val generation = reloads
+                        val range = visible()
+                        missing(range)?.let { Wanted(generation, it, range) }
+                    }
+                    .filterNotNull()
+                    .first { it != failed }
+            failed = if (fetch(wanted.page)) null else wanted
+        }
+    }
+
+    private fun missing(visible: IntRange): Int? {
+        if (0 !in loaded) return 0
+        if (cards.isEmpty() || visible.isEmpty()) return null
+        fun pages(from: Int, to: Int) = from.coerceIn(0, cards.lastIndex) / PAGE..to.coerceIn(0, cards.lastIndex) / PAGE
+        return pages(visible.first, visible.last).firstOrNull { it !in loaded }
+            ?: pages(visible.first - PREFETCH, visible.last + PREFETCH).firstOrNull { it !in loaded }
+    }
+
+    private suspend fun fetch(page: Int): Boolean {
+        val start = page * PAGE
+        val generation = reloads
+        val result = io { runCatching { core.libraryPage(server, key, listing, start.toULong(), PAGE.toULong()) } }
+        if (generation == reloads) refreshing = false
+        return result.fold(
+            { fetched ->
+                val size = fetched.total.toInt()
+                if (size != cards.size) loaded.clear()
+                cards =
+                    MutableList(size) { cards.getOrNull(it) }
+                        .apply {
+                            fetched.cards.forEachIndexed { i, card -> if (start + i < size) set(start + i, card) }
+                        }
+                total = size
+                loaded += page
+                error = null
+                true
+            },
+            {
+                error = it.message
+                false
+            },
+        )
+    }
+}
+
+private fun positions(first: Int?, last: Int?) =
+    if (first == null || last == null) IntRange.EMPTY else first - 1..last - 1
+
 @Composable
 fun PagedGrid(
     server: String,
@@ -441,86 +522,83 @@ fun PagedGrid(
     jump: Boolean = false,
     header: @Composable (String) -> Unit,
 ) {
-    var cards by remember(listing) { mutableStateOf<List<MediaCard>>(emptyList()) }
-    var total by remember(listing) { mutableLongStateOf(-1L) }
-    var loading by remember(listing) { mutableStateOf(false) }
-    var refreshing by remember(listing) { mutableStateOf(false) }
-    var fetched by remember(listing) { mutableIntStateOf(0) }
-    var error by remember(listing) { mutableStateOf<String?>(null) }
-    var job by remember(listing) { mutableStateOf<Job?>(null) }
-    var target by remember(listing) { mutableStateOf<Int?>(null) }
-    val scope = rememberCoroutineScope()
+    val paged = remember(server, key, listing) { PagedCards(server, key, listing) }
     val asList = LocalAppearance.current.list
+    val list by rememberUpdatedState(asList)
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
-    fun load(reset: Boolean, until: Int? = null) {
-        if (!reset && until == null && (loading || (total >= 0 && fetched >= total))) return
-        job?.cancel()
-        loading = true
-        refreshing = reset
-        job =
-            scope.launch {
-                val start = if (reset) 0 else fetched
-                val size = PAGE + ((until ?: start) - start).coerceAtLeast(0).toULong()
-                io { runCatching { core.libraryPage(server, key, listing, start.toULong(), size) } }
-                    .onSuccess { page ->
-                        cards = ((if (reset) emptyList() else cards) + page.cards).distinctBy { it.key }
-                        fetched = start + page.cards.size
-                        total = page.total.toLong()
-                        error = null
-                    }
-                    .onFailure { error = it.message }
-                loading = false
-                refreshing = false
-            }
+    LaunchedEffect(paged) {
+        paged.load {
+            if (list)
+                listState.layoutInfo.visibleItemsInfo.let { positions(it.firstOrNull()?.index, it.lastOrNull()?.index) }
+            else
+                gridState.layoutInfo.visibleItemsInfo.let { positions(it.firstOrNull()?.index, it.lastOrNull()?.index) }
+        }
     }
-    fun more() = load(false)
-    fun reload() = load(true)
-    fun jumpTo(letter: LetterStart) {
-        val index = letter.start.toInt()
-        target = index
-        if (index >= cards.size && (total < 0 || fetched < total)) load(false, index)
+    var target by remember(paged) { mutableStateOf<Int?>(null) }
+    val total = paged.total
+    LaunchedEffect(target, total) {
+        val index = target ?: return@LaunchedEffect
+        if (total < 0) return@LaunchedEffect
+        val item = index.coerceAtMost(total - 1) + 1
+        if (asList) listState.scrollToItem(item) else gridState.scrollToItem(item)
+        target = null
     }
-    var letters by remember(listing) { mutableStateOf<List<LetterStart>>(emptyList()) }
-    val current by
+    var letters by remember(paged) { mutableStateOf<List<LetterStart>>(emptyList()) }
+    LaunchedEffect(paged, jump) {
+        if (jump) io { runCatching { core.titleLetters(server, key) } }.onSuccess { letters = it }
+    }
+    val current =
         remember(letters, asList) {
             derivedStateOf {
                 val first = (if (asList) listState.firstVisibleItemIndex else gridState.firstVisibleItemIndex) - 1
                 letters.lastOrNull { it.start.toLong() <= first.coerceAtLeast(0) }
             }
         }
-    LaunchedEffect(listing) { more() }
-    LaunchedEffect(listing, jump) {
-        if (jump) io { runCatching { core.titleLetters(server, key) } }.onSuccess { letters = it }
-    }
-    LaunchedEffect(target, cards.size, loading) {
-        val index = target ?: return@LaunchedEffect
-        if (index >= cards.size && loading) return@LaunchedEffect
-        val item = index.coerceAtMost(cards.size - 1) + 1
-        if (asList) listState.scrollToItem(item) else gridState.scrollToItem(item)
-        target = null
-    }
     val status =
-        error
+        paged.error
             ?: when {
                 total < 0 -> "Loading…"
-                total == 0L && listing == Listing.Collections -> "No collections"
-                total == 0L && listing is Listing.Watchlist -> "Nothing on your watchlist"
-                total == 0L -> "Nothing here"
+                total == 0 && listing == Listing.Collections -> "No collections"
+                total == 0 && listing is Listing.Watchlist -> "Nothing on your watchlist"
+                total == 0 -> "Nothing here"
                 else -> "$total items"
             }
+    val cards = paged.cards
+    val keys = remember(cards.size) { gridKeys(List(cards.size) { it.toString() }) }
     Row(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
-            if (asList) PosterList(cards, open, { header(status) }, ::more, focusFirst, refreshing, ::reload, listState)
-            else PosterGrid(cards, open, { header(status) }, ::more, focusFirst, refreshing, ::reload, gridState)
+            if (asList)
+                PosterList(
+                    cards,
+                    keys,
+                    open,
+                    { header(status) },
+                    focusFirst,
+                    paged.refreshing,
+                    paged::reload,
+                    listState,
+                )
+            else
+                PosterGrid(
+                    cards,
+                    keys,
+                    open,
+                    { header(status) },
+                    focusFirst,
+                    paged.refreshing,
+                    paged::reload,
+                    gridState,
+                )
         }
-        if (jump) JumpBar(letters, current, ::jumpTo)
+        if (jump) JumpBar(letters, { current.value }) { target = it.start.toInt() }
     }
 }
 
 @Composable
-private fun JumpBar(letters: List<LetterStart>, current: LetterStart?, onJump: (LetterStart) -> Unit) {
+private fun JumpBar(letters: List<LetterStart>, current: () -> LetterStart?, onJump: (LetterStart) -> Unit) {
     val touch = LocalTouch.current
+    val selected = current()
     val jump by rememberUpdatedState(onJump)
     val drag =
         if (touch)
@@ -548,7 +626,7 @@ private fun JumpBar(letters: List<LetterStart>, current: LetterStart?, onJump: (
         else Modifier
     Column(Modifier.fillMaxHeight().width(28.dp).padding(vertical = 12.dp).then(drag)) {
         letters.forEach { letter ->
-            val on = letter == current
+            val on = letter == selected
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (touch)
                     Box(
@@ -634,10 +712,10 @@ fun FullPage(onBack: () -> Unit, content: @Composable () -> Unit) {
 
 @Composable
 private fun PosterList(
-    cards: List<MediaCard>,
+    cards: List<MediaCard?>,
+    keys: List<String>,
     play: (MediaCard) -> Unit,
     header: @Composable () -> Unit,
-    onNearEnd: () -> Unit,
     focusFirst: Boolean,
     refreshing: Boolean,
     onRefresh: () -> Unit,
@@ -645,42 +723,41 @@ private fun PosterList(
 ) {
     val touch = LocalTouch.current
     val look = LocalAppearance.current
-    val first = remember { FocusRequester() }
-    if (focusFirst && !touch)
-        LaunchedEffect(cards.isNotEmpty()) { if (cards.isNotEmpty()) runCatching { first.requestFocus() } }
+    val focus = if (touch) null else posterFocus(keys, focusFirst)
+    fun Modifier.track(key: String, index: Int) = focus?.item?.invoke(this, key, index) ?: this
     val menu = LocalCardMenu.current
     val shape = RoundedCornerShape(12.dp)
     val scale = (look.listPoster.value - 70f) / 50f
     Refreshable(refreshing, if (touch) onRefresh else null) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().then(focus?.restore ?: Modifier),
             state = state,
             contentPadding =
                 if (touch) PaddingValues(Dims.gutter) else PaddingValues(horizontal = Dims.edge, vertical = 28.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            item { Box(Modifier.padding(bottom = 10.dp)) { header() } }
-            itemsIndexed(cards, key = { _, c -> "${c.server}/${c.key}" }) { i, card ->
-                if (i >= cards.size - 30) LaunchedEffect(cards.size) { onNearEnd() }
+            item(key = GRID_HEADER) { Box(Modifier.track(GRID_HEADER, 0).padding(bottom = 10.dp)) { header() } }
+            items(cards.size, key = { keys[it + 1] }) { i ->
+                val card = cards[i]
+                val onClick = { if (card != null) play(card) }
+                val onLongClick = card?.let { c -> menu?.let { { it(c.menuTarget) } } }
                 if (touch)
                     Box(
-                        Modifier.fillMaxWidth().clip(shape).combinedClickable(
-                            onLongClick = menu?.let { { it(card) } }
-                        ) {
-                            play(card)
-                        }
+                        Modifier.fillMaxWidth()
+                            .clip(shape)
+                            .combinedClickable(onLongClick = onLongClick, onClick = onClick)
                     ) {
                         ListRow(card, look, scale)
                     }
                 else
                     FocusSurface(
-                        { play(card) },
-                        if (i == 0) Modifier.fillMaxWidth().focusRequester(first) else Modifier.fillMaxWidth(),
+                        onClick,
+                        Modifier.fillMaxWidth().track(keys[i + 1], i + 1),
                         shape,
                         Palette.bg,
                         Palette.text,
                         Palette.tint(0.08f),
-                        onLongClick = menu?.let { { it(card) } },
+                        onLongClick = onLongClick,
                     ) {
                         ListRow(card, look, scale)
                     }
@@ -690,7 +767,7 @@ private fun PosterList(
 }
 
 @Composable
-private fun ListRow(card: MediaCard, look: Appearance, scale: Float) {
+private fun ListRow(card: MediaCard?, look: Appearance, scale: Float) {
     Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(
             Modifier.width(look.listPoster)
@@ -699,12 +776,12 @@ private fun ListRow(card: MediaCard, look: Appearance, scale: Float) {
                 .background(Palette.surface)
         ) {
             AsyncImage(
-                model = card.image,
-                contentDescription = card.title,
+                model = card?.image,
+                contentDescription = card?.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-            if (card.watched && look.watchedIndicators) {
+            if (card?.watched == true && look.watchedIndicators) {
                 Box(
                     Modifier.align(Alignment.TopEnd).padding(4.dp).size(20.dp).background(Palette.text, CircleShape),
                     contentAlignment = Alignment.Center,
@@ -715,7 +792,7 @@ private fun ListRow(card: MediaCard, look: Appearance, scale: Float) {
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                card.title,
+                card?.title.orEmpty(),
                 fontSize = (13 + 3 * scale).sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Palette.text,
@@ -723,14 +800,14 @@ private fun ListRow(card: MediaCard, look: Appearance, scale: Float) {
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                card.meta,
+                card?.meta.orEmpty(),
                 fontSize = (10 + 3 * scale).sp,
                 color = Palette.muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                card.summary,
+                card?.summary.orEmpty(),
                 fontSize = (10 + 3 * scale).sp,
                 lineHeight = ((10 + 3 * scale) * 1.3f).sp,
                 color = Palette.tint(0.5f),
@@ -770,6 +847,7 @@ fun SearchScreen(play: (MediaCard) -> Unit) {
         return TouchSearch(query, { query = it }, results, searchStatus(searching, query, results), play)
     PosterGrid(
         results,
+        remember(results) { cardKeys(results) },
         play,
         header = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -824,7 +902,7 @@ private fun TouchSearch(
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) {
-        runCatching { focus.requestFocus() }
+        focus.requestFocus()
         keyboard?.show()
     }
     Column(Modifier.fillMaxSize()) {
@@ -842,6 +920,13 @@ private fun TouchSearch(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
         )
-        Box(Modifier.weight(1f)) { PosterGrid(results, play, header = { if (status.isNotEmpty()) Status(status) }) }
+        Box(Modifier.weight(1f)) {
+            PosterGrid(
+                results,
+                remember(results) { cardKeys(results) },
+                play,
+                header = { if (status.isNotEmpty()) Status(status) },
+            )
+        }
     }
 }

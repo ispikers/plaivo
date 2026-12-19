@@ -1,6 +1,5 @@
 package xyz.spikers.plaivo
 
-import android.text.format.DateFormat
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -24,14 +23,18 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -40,8 +43,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -49,11 +53,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
-import java.util.Date
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import uniffi.plaivo_ffi.Card as MediaCard
 import uniffi.plaivo_ffi.DownloadState
@@ -80,6 +88,8 @@ private val centerFocused =
 
 class Retry(val running: Boolean, val run: () -> Unit)
 
+@Immutable data class HomeKey(val refresh: Int, val hidden: List<String>, val order: List<String>)
+
 @Composable
 fun HomeScreen(
     server: ServerInfo?,
@@ -87,19 +97,38 @@ fun HomeScreen(
     noServer: String,
     retry: Retry,
     addServer: (() -> Unit)?,
-    refresh: Int,
-    layout: Any?,
+    home: HomeRows,
+    key: HomeKey,
     takeFocus: Boolean,
     onFocusTaken: () -> Unit,
     play: (MediaCard) -> Unit,
     openRow: (MediaRow) -> Unit,
     openDownloads: () -> Unit,
 ) {
-    val home = rememberHomeRows(server, serversLoaded, refresh, layout)
+    LoadHome(home, server, serversLoaded, key)
+    var messageFocused by remember { mutableStateOf(false) }
+    val messageTookFocus = {
+        messageFocused = true
+        onFocusTaken()
+    }
     when {
-        server == null && serversLoaded -> Message(noServer, openDownloads, retry, addServer)
-        home.rows.isEmpty() -> home.error?.let { Message(it, openDownloads, retry) } ?: Message("Loading…")
-        else -> Spotlight(home.rows, takeFocus, onFocusTaken, play, openRow)
+        server == null && serversLoaded ->
+            Message(noServer, openDownloads, retry, addServer, takeFocus, messageTookFocus)
+        home.rows.isEmpty() ->
+            home.error?.let {
+                Message(it, openDownloads, retry, takeFocus = takeFocus, onFocusTaken = messageTookFocus)
+            } ?: Message("Loading…")
+        else ->
+            Spotlight(
+                home.rows,
+                takeFocus || messageFocused,
+                {
+                    messageFocused = false
+                    onFocusTaken()
+                },
+                play,
+                openRow,
+            )
     }
 }
 
@@ -111,85 +140,76 @@ class HomeRows {
         private set
 
     var error by mutableStateOf<String?>(null)
-    private var base: List<MediaRow>? = null
-    private var resume: MediaRow? = null
+        private set
 
-    fun show(home: Home) {
-        base = home.rows
+    var loads by mutableIntStateOf(0)
+        private set
+
+    private var loadedFor: HomeKey? = null
+
+    private fun show(home: Home, resume: MediaRow?) {
+        rows = listOfNotNull(resume) + home.rows
         hero = home.hero
-        publish()
     }
 
-    fun showResume(row: MediaRow?) {
-        resume = row
-        publish()
-    }
-
-    private fun publish() {
-        rows = base?.let { listOfNotNull(resume) + it } ?: emptyList()
-    }
-}
-
-@Composable
-fun rememberHomeRows(
-    server: ServerInfo?,
-    serversLoaded: Boolean,
-    refresh: Int,
-    layout: Any?,
-    onLoaded: () -> Unit = {},
-): HomeRows {
-    val home = remember(server?.id) { HomeRows() }
-    var retriedAfterDiscovery by remember(server?.id, refresh) { mutableStateOf(false) }
-    LaunchedEffect(serversLoaded, home.error) { if (serversLoaded && home.error != null) retriedAfterDiscovery = true }
-    LaunchedEffect(server?.id, refresh, layout, retriedAfterDiscovery) {
-        if (server != null) {
-            val id = server.id
-            val servers = io { core.servers() }.map { it.id }
-            if (home.rows.isEmpty()) {
-                val cached = coroutineScope {
-                    servers.forEach { launch { io { core.refreshContinue(it, true) } } }
-                    io { runCatching { core.home(id, true) } }
-                }
-                cached.onSuccess {
-                    if (it.rows.isNotEmpty()) {
-                        home.showResume(core.continueRow(id))
-                        home.show(it)
-                    }
-                }
-            }
-            servers.forEach {
-                launch {
-                    io { core.refreshContinue(it, false) }
-                    home.showResume(core.continueRow(id))
-                }
-            }
-            io { runCatching { core.home(id, false) } }
-                .onSuccess {
-                    home.showResume(core.continueRow(id))
-                    home.show(it)
-                    home.error = null
-                }
-                .onFailure {
-                    val offline = core.serverOffline(id)
-                    if (offline) {
-                        home.showResume(core.continueRow(id))
-                        home.show(Home(emptyList(), emptyList()))
-                    }
-                    if (home.rows.isEmpty())
-                        home.error = if (offline) "Can't reach ${server.name} right now." else it.message
-                }
+    suspend fun load(server: ServerInfo, discovered: State<Boolean>, key: HomeKey) {
+        if (loadedFor == key) return
+        val early = !discovered.value
+        fetch(server)
+        if (early && error != null) {
+            snapshotFlow { discovered.value }.first { it }
+            fetch(server)
         }
-        onLoaded()
+        loaded(key)
     }
-    return home
+
+    fun loaded(key: HomeKey) {
+        loadedFor = key
+        loads++
+    }
+
+    private suspend fun fetch(server: ServerInfo) {
+        val id = server.id
+        if (rows.isEmpty()) {
+            val cached = withContinue(cached = true) { core.home(id, true) }
+            cached.onSuccess { if (it.rows.isNotEmpty()) show(it, io { core.continueRow(id) }) }
+        }
+        withContinue(cached = false) { core.home(id, false) }
+            .onSuccess {
+                show(it, io { core.continueRow(id) })
+                error = null
+            }
+            .onFailure {
+                val offline = io { core.serverOffline(id) }
+                if (offline) show(Home(emptyList(), emptyList()), io { core.continueRow(id) })
+                if (rows.isEmpty()) error = if (offline) "Can't reach ${server.name} right now." else it.message
+            }
+    }
+
+    private suspend fun withContinue(cached: Boolean, home: () -> Home) = coroutineScope {
+        io { core.servers() }.forEach { launch { io { core.refreshContinue(it.id, cached) } } }
+        io { runCatching(home) }
+    }
 }
 
 @Composable
-fun Message(text: String, openDownloads: (() -> Unit)? = null, retry: Retry? = null, addServer: (() -> Unit)? = null) {
-    val entries by DownloadQueue.entries.collectAsState()
-    val offline = openDownloads?.takeIf { entries.any { it.state == DownloadState.DONE } }
+internal fun LoadHome(home: HomeRows, server: ServerInfo?, serversLoaded: Boolean, key: HomeKey) {
+    val discovered = rememberUpdatedState(serversLoaded)
+    LaunchedEffect(home, server, key) { if (server == null) home.loaded(key) else home.load(server, discovered, key) }
+}
+
+@Composable
+fun Message(
+    text: String,
+    openDownloads: (() -> Unit)? = null,
+    retry: Retry? = null,
+    addServer: (() -> Unit)? = null,
+    takeFocus: Boolean = false,
+    onFocusTaken: () -> Unit = {},
+) {
+    val first = remember { FocusRequester() }
     Column(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().focusRequester(first),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -201,8 +221,16 @@ fun Message(text: String, openDownloads: (() -> Unit)? = null, retry: Retry? = n
                 else if (retry.running) "Retrying…" else "Retry"
             ActionButton(label, retry.run)
         }
-        if (offline != null) ActionButton("Watch your downloads", offline)
+        if (openDownloads != null) WatchDownloads(openDownloads)
     }
+    if (takeFocus && !LocalTouch.current) LaunchedEffect(Unit) { if (first.requestFocus()) onFocusTaken() }
+}
+
+@Composable
+private fun WatchDownloads(open: () -> Unit) {
+    val entries = DownloadQueue.entries.collectAsStateWithLifecycle()
+    val any by remember { derivedStateOf { entries.value.any { it.state == DownloadState.DONE } } }
+    if (any) ActionButton("Watch your downloads", open)
 }
 
 @Composable
@@ -215,12 +243,18 @@ fun Spotlight(
 ) {
     var focused by remember { mutableStateOf(rows.first().cards.firstOrNull()) }
     var shown by remember { mutableStateOf(focused) }
+    var backdrop by remember { mutableStateOf(focused?.backdrop) }
+    val context = LocalPlatformContext.current
     LaunchedEffect(focused) {
         delay(SPOTLIGHT_DEBOUNCE_MS)
-        shown = focused
+        val card = focused
+        shown = card
+        val url = card?.backdrop
+        if (url != null) SingletonImageLoader.get(context).execute(ImageRequest.Builder(context).data(url).build())
+        backdrop = url
     }
     Box(Modifier.fillMaxSize()) {
-        Crossfade(shown?.backdrop, animationSpec = tween(CROSSFADE_MS), label = "backdrop") { url ->
+        Crossfade(backdrop, animationSpec = tween(CROSSFADE_MS), label = "backdrop") { url ->
             if (url != null)
                 AsyncImage(
                     model = url,
@@ -275,17 +309,8 @@ fun Spotlight(
 
 @Composable
 private fun Clock(modifier: Modifier) {
-    val context = LocalContext.current
-    val timeFormat = remember(context) { DateFormat.getTimeFormat(context) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(MINUTE_MS - now % MINUTE_MS)
-        }
-    }
     Text(
-        timeFormat.format(Date(now)),
+        rememberClockText(),
         modifier = modifier,
         style =
             TextStyle(
@@ -359,15 +384,17 @@ internal fun Rails(
     val first = remember { FocusRequester() }
     LaunchedEffect(takeFocus) {
         if (takeFocus) {
-            runCatching { first.requestFocus() }
-            onFocusTaken()
+            if (first.requestFocus()) onFocusTaken()
         }
     }
-    val (trackRow, restoreRow) = keepFocus(rows.map { it.id }, restoreFrom = enterFromSide)
+    val top = rows.firstOrNull()?.id
+    LaunchedEffect(top) { if (rows.getOrNull(1)?.id == active) list.scrollToItem(0) }
+    val rowKeys = remember(rows) { rows.map { it.id } }
+    val (trackRow, restoreRow) = keepFocus(rowKeys, restoreFrom = enterFromSide)
     CompositionLocalProvider(LocalBringIntoViewSpec provides keepScroll) {
         LazyColumn(
             state = list,
-            modifier = modifier.then(restoreRow),
+            modifier = modifier.testTag("rails").then(restoreRow),
             contentPadding = PaddingValues(top = 12.dp, bottom = 400.dp),
             userScrollEnabled = false,
         ) {
@@ -380,20 +407,16 @@ internal fun Rails(
                         }
                     }
                 ) {
-                    val isActive = row.id == active
+                    val dimmed = remember(row.id) { derivedStateOf { active != row.id } }
+                    val dim = { dimmed.value }
+                    val header = Modifier.graphicsLayer { alpha = if (dimmed.value) 0.54f else 1f }
                     Row(
                         Modifier.padding(start = Dims.edge).height(30.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (row.resume)
-                            GlyphIcon(Glyph.PlayCircle, 18.dp, Palette.text.copy(alpha = if (isActive) 1f else 0.54f))
-                        Text(
-                            row.title,
-                            fontSize = 17.sp,
-                            color = Palette.text.copy(alpha = if (isActive) 1f else 0.54f),
-                            modifier = Modifier.alignByBaseline(),
-                        )
+                        if (row.resume) GlyphIcon(Glyph.PlayCircle, 18.dp, Palette.text, header)
+                        Text(row.title, fontSize = 17.sp, color = Palette.text, modifier = header.alignByBaseline())
                         if (row.source.isNotEmpty())
                             Text(
                                 row.source,
@@ -402,29 +425,29 @@ internal fun Rails(
                                 modifier = Modifier.alignByBaseline(),
                             )
                     }
-                    val (tracked, restore) =
-                        keepFocus(row.cards.map { "${it.server}/${it.key}" }, restoreFrom = enterAcross)
+                    val cardKeys = remember(row.cards) { row.cards.map { it.id } }
+                    val (tracked, restore) = keepFocus(cardKeys, restoreFrom = enterAcross)
                     CompositionLocalProvider(LocalBringIntoViewSpec provides centerFocused) {
                         LazyRow(
                             modifier = Modifier.fillMaxWidth().trackRow(row.id, index).then(restore),
                             contentPadding = PaddingValues(horizontal = Dims.edge, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(LocalAppearance.current.gap),
                         ) {
-                            itemsIndexed(row.cards, key = { _, c -> "${c.server}/${c.key}" }) { i, card ->
+                            itemsIndexed(row.cards, key = { _, c -> c.id }) { i, card ->
                                 MediaTile(
                                     card,
                                     row.wide,
                                     modifier =
                                         (if (index == 0 && i == 0) Modifier.focusRequester(first) else Modifier)
-                                            .tracked("${card.server}/${card.key}", i),
-                                    dim = !isActive,
+                                            .tracked(card.id, i),
+                                    dim = dim,
                                     onFocus = { onFocus(card) },
                                 ) {
-                                    if (row.resume) playNow(card) else play(card)
+                                    if (row.resume) playNow(card.server, card.key) else play(card)
                                 }
                             }
                             if (row.more && row.key.isNotEmpty())
-                                item(key = "see-all") { SeeAll(row.wide, dim = !isActive) { openRow(row) } }
+                                item(key = "see-all") { SeeAll(row.wide, dim) { openRow(row) } }
                         }
                     }
                 }

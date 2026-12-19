@@ -1,11 +1,11 @@
-use crate::downloads::{Downloads, Entry, State};
+use crate::downloads::{Downloads, Listed, State};
 use crate::images::{self, Lru};
 use crate::player::Player;
 use crate::plex::{
     self, Client, Ctx, DISCOVER_ID, Item, ItemKind, R, SORTS, Server, Sort, Source, WATCHLIST_SORT,
     initial_sort, sort_items,
 };
-use crate::settings::{BLUR_PARAM, CardPrefs, Settings, ViewMode, library_key};
+use crate::settings::{BLUR_PARAM, CardPrefs, LibrarySection, Settings, ViewMode, library_key};
 use crate::store;
 use crate::ui::add_server::AddServer;
 use crate::ui::input::{InputEvent, TextInput};
@@ -266,6 +266,16 @@ pub struct SectionInfo {
     pub kind: ItemKind,
 }
 
+impl LibrarySection for SectionInfo {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn server(&self) -> &str {
+        &self.server
+    }
+}
+
 #[derive(Default)]
 pub struct Splash {
     pub servers: Vec<(String, String, Status)>,
@@ -381,7 +391,7 @@ pub struct Plaivo {
     opening_downloads: bool,
     pub offline_cards: Vec<Card>,
     pub offline_scroll: UniformListScrollHandle,
-    pub download_entries: Vec<Entry>,
+    pub download_entries: Vec<Listed>,
     pub offline: Vec<(String, Item)>,
     pub offline_view: Option<(String, String)>,
     pub detail_scroll: ScrollHandle,
@@ -873,6 +883,7 @@ impl Plaivo {
         let done = self
             .download_entries
             .iter()
+            .map(|l| &l.entry)
             .filter(|e| e.state == State::Done)
             .map(|e| (e.server.as_str(), e.key.as_str()));
         let library_changed = !done.eq(self
@@ -895,7 +906,9 @@ impl Plaivo {
     }
 
     pub fn has_downloads(&self) -> bool {
-        self.download_entries.iter().any(|e| e.state == State::Done)
+        self.download_entries
+            .iter()
+            .any(|l| l.entry.state == State::Done)
     }
 
     pub(crate) fn load<T: Send + 'static>(
@@ -961,13 +974,8 @@ impl Plaivo {
     }
 
     pub fn home_id(&self) -> Option<&str> {
-        let home = self.settings.home_server.as_str();
-        let known = (home == DISCOVER_ID && self.account.token.is_some())
-            || self.servers.iter().any(|s| s.id == home);
-        Some(home)
-            .filter(|id| known && !self.settings.server_hidden(id))
-            .or_else(|| self.active_servers().next().map(|s| s.id.as_str()))
-            .or_else(|| self.servers.first().map(|s| s.id.as_str()))
+        self.settings
+            .home_id(&self.servers, self.account.token.is_some())
     }
 
     pub fn home_server(&self) -> Option<Server> {
@@ -1783,31 +1791,11 @@ impl Plaivo {
     }
 
     pub fn sections_in_order(&self, hidden: bool) -> Vec<(&str, Vec<&SectionInfo>)> {
-        let home = self
-            .servers
-            .iter()
-            .find(|s| s.id == self.settings.home_server)
-            .or(self.servers.first())
-            .map(|s| s.id.as_str());
-        let mut order: Vec<&Server> = self.servers.iter().collect();
-        order.sort_by_key(|s| Some(s.id.as_str()) != home);
-        order
+        self.settings
+            .sections_in_order(&self.servers, &self.sections, hidden)
             .into_iter()
-            .map(|srv| {
-                let shown = hidden || !plex::is_down(&srv.id);
-                let mut rows: Vec<&SectionInfo> = self
-                    .sections
-                    .iter()
-                    .filter(|x| {
-                        shown
-                            && x.server == srv.id
-                            && (hidden || !self.settings.library_hidden(&x.id))
-                    })
-                    .collect();
-                rows.sort_by_key(|x| self.settings.library_rank(&x.id));
-                (srv.name.as_str(), rows)
-            })
-            .filter(|(_, rows)| !rows.is_empty())
+            .filter(|(srv, _)| hidden || !plex::is_down(&srv.id))
+            .map(|(srv, rows)| (srv.name.as_str(), rows))
             .collect()
     }
 

@@ -2,19 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.mikepenz.aboutlibraries.plugin.android")
-    id("com.diffplug.spotless")
-}
-
-spotless {
-    java {
-        target("src/**/*.java")
-        palantirJavaFormat("2.96.0")
-        removeUnusedImports()
-    }
-    kotlin {
-        target("src/**/*.kt")
-        ktfmt("0.54").kotlinlangStyle().configure { it.setMaxWidth(120) }
-    }
+    id("androidx.baselineprofile")
 }
 
 val workspace: File = rootProject.projectDir.parentFile
@@ -29,8 +17,13 @@ val cargoVersion =
         .substringBefore('"')
 val commitCount =
     providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }.standardOutput.asText.get().trim().toInt()
-val releaseAbis = listOf("arm64-v8a", "armeabi-v7a")
-val debugAbis = listOf("x86_64")
+
+fun abis(buildType: String?) =
+    when (buildType) {
+        "debug" -> listOf("x86_64")
+        "release" -> listOf("arm64-v8a", "armeabi-v7a")
+        else -> listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+    }
 
 android {
     namespace = "xyz.spikers.plaivo"
@@ -46,16 +39,17 @@ android {
     }
 
     buildTypes {
-        debug { ndk { abiFilters += debugAbis } }
         release {
-            ndk { abiFilters += releaseAbis }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 
     lint { disable += "ChromeOsAbiSupport" }
 
@@ -65,14 +59,28 @@ android {
     }
 }
 
+baselineProfile { dexLayoutOptimization = true }
+
+androidComponents.finalizeDsl { android -> android.buildTypes.forEach { it.ndk.abiFilters += abis(it.name) } }
+
 val ndkDir = androidComponents.sdkComponents.ndkDirectory
+
+val rustSources =
+    files(
+        File(workspace, "Cargo.toml"),
+        File(workspace, "Cargo.lock"),
+        File(workspace, ".cargo/config.toml"),
+        fileTree(File(workspace, "crates/core")),
+        fileTree(File(workspace, "crates/ffi")),
+        fileTree(File(workspace, "licenses")),
+    )
+val rustEnv = listOf("PLAIVO_TRAKT_ID", "PLAIVO_OAUTH_RELAY", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS")
+val bindgenSources = files(File(workspace, "Cargo.lock"), fileTree(File(workspace, "crates/uniffi-bindgen")))
 
 androidComponents.onVariants { variant ->
     val name = variant.name.replaceFirstChar { it.uppercase() }
-    val release = variant.buildType == "release"
-    val profile = if (release) "android-release" else "android-dev"
-    val abis = if (release) releaseAbis else debugAbis
-    val bindingTarget = if (release) "aarch64-linux-android" else "x86_64-linux-android"
+    val profile = if (variant.buildType == "debug") "android-dev" else "android-release"
+    val abis = abis(variant.buildType)
     val jniLibs = "build/rust/${variant.name}/jniLibs"
     val uniffi = "build/generated/uniffi/${variant.name}"
     variant.sources.java?.addStaticSourceDirectory(uniffi)
@@ -81,20 +89,32 @@ androidComponents.onVariants { variant ->
     val buildRust = tasks.register<Exec>("buildRust$name") {
         description = "Builds the plaivo-ffi Rust library for Android ABIs with the $profile profile."
         workingDir = workspace
+        inputs.files(rustSources).withPropertyName("sources").withPathSensitivity(PathSensitivity.RELATIVE)
+        rustEnv.forEach { inputs.property(it, providers.environmentVariable(it).orElse("")) }
+        val ndk = ndkDir.map { it.asFile.absolutePath }
+        inputs.property("ndk", ndk)
+        outputs.dir(jniLibs).withPropertyName("jniLibs")
         commandLine(
-            listOf("cargo", "ndk") + abis.flatMap { listOf("-t", it) } + listOf("-P", "24", "--link-libcxx-shared", "-o", file(jniLibs).absolutePath) +
+            listOf("cargo", "ndk") + abis.flatMap { listOf("-t", it) } +
+                listOf("-P", variant.minSdk.apiLevel.toString(), "--link-libcxx-shared", "-o", file(jniLibs).absolutePath) +
                 listOf("build", "-p", "plaivo-ffi", "--profile", profile),
         )
-        val ndk = ndkDir
-        doFirst { environment("ANDROID_NDK_HOME", ndk.get().asFile.absolutePath) }
+        doFirst { environment("ANDROID_NDK_HOME", ndk.get()) }
     }
 
     val generateBindings = tasks.register<Exec>("generateBindings$name") {
         description = "Generates Kotlin UniFFI bindings from the $profile Rust library."
         dependsOn(buildRust)
         workingDir = workspace
-        val lib = File(workspace, "target/$bindingTarget/$profile/libplaivo_ffi.so").absolutePath
-        commandLine("cargo", "run", "-q", "-p", "uniffi-bindgen", "--", "generate", "--library", lib, "--language", "kotlin", "--no-format", "--out-dir", file(uniffi).absolutePath)
+        val lib = file("$jniLibs/${abis.first()}/libplaivo_ffi.so")
+        inputs.file(lib).withPropertyName("library").withPathSensitivity(PathSensitivity.NONE)
+        inputs.file(File(workspace, "crates/ffi/uniffi.toml")).withPropertyName("config").withPathSensitivity(PathSensitivity.NONE)
+        inputs.files(bindgenSources).withPropertyName("bindgen").withPathSensitivity(PathSensitivity.RELATIVE)
+        outputs.dir(uniffi).withPropertyName("bindings")
+        commandLine(
+            "cargo", "run", "-q", "-p", "uniffi-bindgen", "--", "generate", "--library", lib.absolutePath,
+            "--language", "kotlin", "--no-format", "--out-dir", file(uniffi).absolutePath,
+        )
     }
 
     tasks.matching { it.name == "pre${name}Build" }.configureEach { dependsOn(generateBindings) }
@@ -156,9 +176,12 @@ androidComponents.onVariants { variant ->
     tasks.matching { it.name == "assemble$name" }.configureEach { dependsOn(check) }
 }
 
+val libassAar = File(workspace, "deps/android/nuvio-libass.aar")
 val fetchLibass = tasks.register<Exec>("fetchLibass") {
     description = "Downloads the pinned nuvio-libass AAR into deps/android."
     workingDir = workspace
+    inputs.file(File(workspace, "xtask/src/main.rs")).withPropertyName("pin").withPathSensitivity(PathSensitivity.NONE)
+    outputs.file(libassAar).withPropertyName("aar")
     commandLine("cargo", "run", "-q", "-p", "xtask", "--", "libass")
 }
 
@@ -169,12 +192,14 @@ dependencies {
     implementation("androidx.tv:tv-material:1.1.0")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime:2.11.0")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-ui:1.11.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
-    implementation(files(File(workspace, "deps/android/nuvio-libass.aar")) { builtBy(fetchLibass) })
+    implementation(files(libassAar) { builtBy(fetchLibass) })
     implementation("io.coil-kt.coil3:coil-compose:3.6.3")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
     implementation("net.java.dev.jna:jna:5.19.1@aar")
+    baselineProfile(project(":baselineprofile"))
 }

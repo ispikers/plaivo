@@ -1,7 +1,6 @@
 package xyz.spikers.plaivo
 
 import android.content.Context
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -83,8 +82,8 @@ fun LicensesScreen(onBack: () -> Unit) {
     val target = remember { FocusRequester() }
     val list = rememberLazyListState()
     val touch = LocalTouch.current
-    BackHandler(enabled = focused || touch) { if (open != null) open = null else onBack() }
-    LaunchedEffect(open, notices) { if (notices != null) runCatching { target.requestFocus() } }
+    BackWhen({ focused || touch }) { if (open != null) open = null else onBack() }
+    LaunchedEffect(open, notices) { if (notices != null) target.requestFocus() }
     val items = notices ?: return
     val shown = open?.let { items.getOrNull(it) }
     Column(

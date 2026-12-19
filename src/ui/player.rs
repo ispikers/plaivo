@@ -1,11 +1,10 @@
 use crate::app::{Card, Choice, Nav, Plaivo, Shape, Thumb, fmt_resolution};
 use crate::clock;
 use crate::keymap;
-use crate::player::{Panel, SPEEDS, TrackKind};
+use crate::player::{Panel, TrackKind};
 use crate::plex::{self, QUALITIES};
 use crate::settings::Scale;
 use crate::shaders;
-use crate::ui::settings::quality_label;
 use crate::ui::theme::{self, Icon};
 use crate::ui::widgets::{
     Step, bounds_probe, drag_tracker, fmt_time, frac_in, icon, list_with_scrollbar, pill,
@@ -94,14 +93,6 @@ fn hover_bubble(frac: f32, text: impl Into<SharedString>) -> gpui::Div {
         .text_size(px(12.))
         .text_color(theme::white())
         .child(text.into())
-}
-
-fn fmt_speed(s: f64) -> String {
-    if s == 1.0 {
-        "Normal".into()
-    } else {
-        format!("{s}×")
-    }
 }
 
 pub fn spinner(size: f32, color: Hsla) -> impl IntoElement {
@@ -1236,13 +1227,10 @@ impl Plaivo {
             .flex_col();
         let body = match panel {
             Panel::Settings => {
-                let quality = match (
-                    plex::Quality::find(self.player.quality),
-                    self.player.media.bitrate,
-                ) {
-                    (None, Some(b)) => format!("Original · {}", plex::fmt_bitrate(b)),
-                    _ => quality_label(self.player.quality),
-                };
+                let quality = plex::quality_label(
+                    self.player.quality,
+                    self.player.media.bitrate.map(plex::fmt_bitrate).as_deref(),
+                );
                 let device = &self.settings.audio_device;
                 let output = if device.is_empty() {
                     "Auto".into()
@@ -1263,7 +1251,7 @@ impl Plaivo {
                 .child(self.setting_row(
                     Icon::Speed,
                     "Playback Speed",
-                    fmt_speed(self.speed()),
+                    plex::speed_label(self.speed()),
                     Panel::Speed,
                     cx,
                 ))
@@ -1316,11 +1304,11 @@ impl Plaivo {
                         )
                         .into()
                     }
-                    Panel::Speed => SPEEDS
+                    Panel::Speed => plex::SPEEDS
                         .iter()
                         .map(|&s| Choice {
                             id: s.to_string().into(),
-                            label: fmt_speed(s).into(),
+                            label: plex::speed_label(s).into(),
                             sub: "".into(),
                             selected: s == self.speed(),
                         })

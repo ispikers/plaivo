@@ -1,6 +1,5 @@
 package xyz.spikers.plaivo
 
-import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -21,6 +20,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -84,7 +89,6 @@ import uniffi.plaivo_ffi.ServerInfo
 import uniffi.plaivo_ffi.Service
 import uniffi.plaivo_ffi.Settings
 import uniffi.plaivo_ffi.SkipMode
-import uniffi.plaivo_ffi.Status
 import uniffi.plaivo_ffi.Steps
 import uniffi.plaivo_ffi.SubtitleMode
 import uniffi.plaivo_ffi.Theme as CoreTheme
@@ -98,11 +102,14 @@ import uniffi.plaivo_ffi.hideServer
 import uniffi.plaivo_ffi.languageName
 import uniffi.plaivo_ffi.languages
 import uniffi.plaivo_ffi.moveLibrary
+import uniffi.plaivo_ffi.qualityLabel
+import uniffi.plaivo_ffi.serviceLabel
 import uniffi.plaivo_ffi.settingSteps
 import uniffi.plaivo_ffi.skipModeLabel
 import uniffi.plaivo_ffi.subtitleColors
 import uniffi.plaivo_ffi.subtitleModeLabel
 import uniffi.plaivo_ffi.themeLabel
+import uniffi.plaivo_ffi.trackerStatusLabel
 import uniffi.plaivo_ffi.validRelay
 import uniffi.plaivo_ffi.viewModeLabel
 
@@ -116,24 +123,34 @@ private enum class Picker {
 
 private val PREVIEW_HEIGHT = 120.dp
 
-// Mirrors the player's CaptionStyleCompat: outline and background box can both show.
+class SubtitleStyle(val color: Int, val backgroundAlpha: Int, val outline: Boolean, val scale: Float, val lift: Float)
+
+val Settings.subtitleStyle
+    get() =
+        SubtitleStyle(
+            (subtitleColor.toIntOrNull(16) ?: 0xFFFFFF) or 0xFF000000.toInt(),
+            subtitleBackground.coerceAtMost(100u).toInt() * 255 / 100,
+            subtitleOutline > 0u,
+            subtitleSize.toFloat() / 100f,
+            subtitleLift.toFloat() / 100f,
+        )
+
 @Composable
 private fun SubtitlePreview(s: Settings) {
-    val color = runCatching { Color(("FF" + s.subtitleColor).toLong(16)) }.getOrDefault(Color.White)
-    val size = (16f * s.subtitleSize.toFloat() / 100f).sp
-    val lift = s.subtitleLift.toFloat() / 100f
-    val back = s.subtitleBackground.toInt().coerceAtMost(100) / 100f
+    val style = s.subtitleStyle
+    val color = Color(style.color)
+    val size = (16f * style.scale).sp
     val text = "Subtitles will look like this"
     Box(
         Modifier.fillMaxWidth().height(PREVIEW_HEIGHT).clip(RoundedCornerShape(12.dp)).background(Color(0xFF242833)),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Box(
-            Modifier.padding(bottom = 10.dp + PREVIEW_HEIGHT * lift)
-                .background(Color.Black.copy(alpha = back))
+            Modifier.padding(bottom = 10.dp + PREVIEW_HEIGHT * style.lift)
+                .background(Color.Black.copy(alpha = style.backgroundAlpha / 255f))
                 .padding(horizontal = 6.dp)
         ) {
-            if (s.subtitleOutline > 0u)
+            if (style.outline)
                 Text(
                     text,
                     color = Color.Black,
@@ -162,7 +179,7 @@ private fun ChoiceModal(
     val touch = LocalTouch.current
     val first = remember { FocusRequester() }
     MenuFrame(title, "", rememberScrollState(), false, onDismiss, onDismiss) { content(first) }
-    if (!touch) LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    if (!touch) LaunchedEffect(Unit) { first.requestFocus() }
 }
 
 private enum class Category(val title: String, val glyph: Glyph, val parent: Category? = null) {
@@ -187,7 +204,9 @@ private enum class Category(val title: String, val glyph: Glyph, val parent: Cat
 
 private val STEPS = settingSteps()
 private val DEFAULTS = defaultSettings()
-private val SUBTITLE_OUTLINES = listOf(0u, 3u)
+private val SUBTITLE_OUTLINES = listOf(0u, DEFAULTS.subtitleOutline)
+private val LANGUAGES = languages()
+private val ANY_LANGUAGES = listOf(Language("", languageName(""))) + LANGUAGES
 private val SUBTITLE_COLORS = subtitleColors()
 private val accountWrites = Mutex()
 private val DENSITIES = densityLabels()
@@ -310,8 +329,64 @@ private fun offOr(value: UInt, text: String) = if (value == 0u) "Off" else text
 
 private fun onOff(on: Boolean) = if (on) "on" else "off"
 
-private val Status.label
-    get() = if (!configured) "Not configured" else if (signedIn) "Signed in" else "Not signed in"
+private fun Any?.strings() = (this as Array<*>).map { it as String }
+
+private val LanguageDraftSaver =
+    Saver<Pair<Int?, LanguageRule>?, ArrayList<Any?>>(
+        save = { d ->
+            d?.let { (i, r) ->
+                arrayListOf(
+                    i,
+                    r.libraries.toTypedArray(),
+                    r.audio.toTypedArray(),
+                    r.subtitles.toTypedArray(),
+                    r.subtitleMode,
+                )
+            }
+        },
+        restore = {
+            (it[0] as Int?) to LanguageRule(it[1].strings(), it[2].strings(), it[3].strings(), it[4] as SubtitleMode)
+        },
+    )
+
+private val PlaybackDraftSaver =
+    Saver<Pair<Int?, PlaybackRule>?, ArrayList<Any?>>(
+        save = { d -> d?.let { (i, r) -> arrayListOf(i, r.libraries.toTypedArray(), r.shader, r.quality?.toLong()) } },
+        restore = { (it[0] as Int?) to PlaybackRule(it[1].strings(), it[2] as String?, (it[3] as Long?)?.toUInt()) },
+    )
+
+@Composable
+private fun Page(title: String, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(pagePadding(LocalTouch.current)),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Heading(title)
+        content()
+    }
+}
+
+@Composable
+private fun LazyPage(title: String, modifier: Modifier, state: LazyListState, content: LazyListScope.() -> Unit) {
+    LazyColumn(
+        modifier.fillMaxSize(),
+        state,
+        pagePadding(LocalTouch.current),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item { Heading(title) }
+        content()
+    }
+}
+
+private fun pagePadding(touch: Boolean) =
+    if (touch) PaddingValues(horizontal = Dims.gutter, vertical = 16.dp)
+    else PaddingValues(horizontal = Dims.edge, vertical = 28.dp)
+
+@Composable
+fun BackWhen(enabled: () -> Boolean, onBack: () -> Unit) {
+    BackHandler(enabled(), onBack)
+}
 
 @Composable
 fun SettingsScreen(
@@ -328,43 +403,44 @@ fun SettingsScreen(
     val context = LocalContext.current
     val touch = LocalTouch.current
     val scope = rememberCoroutineScope()
-    val version = remember {
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: ""
-    }
     val qualities = remember { core.qualities() }
-    val quality = settings.quality.toInt()
-    val qualityLabel =
-        qualities.firstOrNull { it.kbps.toInt() == quality }?.let { "${it.label} · ${it.bitrate}" } ?: "Original"
+    val defaultQuality = qualityLabel(settings.quality, null)
     var category by rememberSaveable { mutableStateOf(if (connections) Category.General else null) }
     LaunchedEffect(connections) { if (connections) category = Category.General }
-    var draft by remember { mutableStateOf<Pair<Int?, LanguageRule>?>(null) }
-    var playbackDraft by remember { mutableStateOf<Pair<Int?, PlaybackRule>?>(null) }
-    fun qualityName(kbps: UInt?) =
-        when (kbps) {
-            null -> "Default · $qualityLabel"
-            else -> qualities.firstOrNull { it.kbps == kbps }?.let { "${it.label} · ${it.bitrate}" } ?: "Original"
-        }
-    var last by rememberSaveable { mutableStateOf(Category.General) }
+    var draft by rememberSaveable(stateSaver = LanguageDraftSaver) { mutableStateOf(null) }
+    var playbackDraft by rememberSaveable(stateSaver = PlaybackDraftSaver) { mutableStateOf(null) }
+    fun qualityName(kbps: UInt?) = if (kbps == null) "Default · $defaultQuality" else qualityLabel(kbps, null)
+    var openers by rememberSaveable { mutableStateOf(emptyMap<Category?, String>()) }
     var navigated by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     var cacheCleared by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
-    var fromLicenses by rememberSaveable { mutableStateOf(false) }
+    val restored = remember { FocusRequester() }
     var picker by rememberSaveable { mutableStateOf<Picker?>(null) }
-    fun open(c: Category?) {
+    fun go(c: Category?) {
         navigated = true
-        fromLicenses = false
         category = c
+    }
+    fun leave(from: String) {
+        openers = openers + (category to from)
+    }
+    fun enter(c: Category, from: String = c.name) {
+        openers = openers - c + (category to from)
+        go(c)
     }
     var jellyfin by remember { mutableStateOf(core.jellyfinServers()) }
     val addServerFocus = remember { FocusRequester() }
     var adding by rememberSaveable { mutableStateOf(false) }
     if (adding) {
-        AddServerScreen(onBack = { adding = false }) {
-            adding = false
-            jellyfin = core.jellyfinServers()
-            onServersChanged()
-        }
+        AddServerScreen(
+            onBack = { adding = false },
+            takeFocus = true,
+            onAdded = {
+                jellyfin = core.jellyfinServers()
+                onServersChanged()
+            },
+            onDone = { adding = false },
+        )
         return
     }
     var trackerTick by remember { mutableIntStateOf(0) }
@@ -375,7 +451,6 @@ fun SettingsScreen(
             io(write)
             trackerTick++
         }
-    var lastService by rememberSaveable { mutableStateOf(Service.TRAKT) }
     var connecting by rememberSaveable { mutableStateOf<Service?>(null) }
     connecting?.let {
         TrackerSignInScreen(it) {
@@ -386,15 +461,15 @@ fun SettingsScreen(
     }
     var licenses by rememberSaveable { mutableStateOf(false) }
     if (licenses) {
-        LicensesScreen {
-            licenses = false
-            fromLicenses = true
-        }
+        LicensesScreen { licenses = false }
         return
     }
-    BackHandler(enabled = category != null && (focused || touch)) { open(category?.parent) }
-    LaunchedEffect(category) { if (navigated && !touch) runCatching { first.requestFocus() } }
+    BackWhen({ category != null && (focused || touch) }) { go(category?.parent) }
+    LaunchedEffect(category) {
+        if (navigated && !touch && (category !in openers || !restored.requestFocus())) first.requestFocus()
+    }
     fun Modifier.takeFocus(take: Boolean) = if (take) focusRequester(first) else this
+    fun Modifier.opener(key: String) = if (openers[category] == key) focusRequester(restored) else this
     val close = { picker = null }
     when (picker) {
         Picker.Theme ->
@@ -462,13 +537,13 @@ fun SettingsScreen(
             }
         Picker.Quality ->
             ChoiceModal("Default quality", close) { focus ->
-                val original = qualities.none { it.kbps.toInt() == quality }
-                PickRow("Original", "Direct play, no transcoding", original, focus) {
+                val original = qualities.none { it.kbps == settings.quality }
+                PickRow(qualityLabel(0u, null), "Direct play, no transcoding", original, focus) {
                     onEdit { it.copy(quality = 0u) }
                     close()
                 }
                 qualities.forEach { q ->
-                    PickRow(q.label, q.bitrate, q.kbps.toInt() == quality, focus) {
+                    PickRow(q.label, q.bitrate, q.kbps == settings.quality, focus) {
                         onEdit { it.copy(quality = q.kbps) }
                         close()
                     }
@@ -523,20 +598,23 @@ fun SettingsScreen(
                 }
         }
     }
+    fun toggleLanguage(code: String, subtitles: Boolean) {
+        draft =
+            draft?.let { (index, r) ->
+                val order = if (subtitles) r.subtitles else r.audio
+                val next = if (code in order) order - code else order + code
+                index to if (subtitles) r.copy(subtitles = next) else r.copy(audio = next)
+            }
+    }
+    fun pickLanguage(code: String, subtitles: Boolean) = editLanguages {
+        if (subtitles) it.copy(subtitles = code) else it.copy(audio = code)
+    }
     key(category) {
-        Column(
-            Modifier.fillMaxSize()
-                .onFocusChanged { focused = it.hasFocus }
-                .verticalScroll(rememberScrollState())
-                .padding(
-                    if (touch) PaddingValues(horizontal = Dims.gutter, vertical = 16.dp)
-                    else PaddingValues(horizontal = Dims.edge, vertical = 28.dp)
-                ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Heading(category?.title ?: "Settings")
-            when (category) {
-                null ->
+        val title = category?.title ?: "Settings"
+        val page = Modifier.onFocusChanged { focused = it.hasFocus }
+        when (category) {
+            null ->
+                Page(title, page) {
                     Category.entries
                         .filter { it.parent == null }
                         .forEach { c ->
@@ -564,30 +642,31 @@ fun SettingsScreen(
                                     Category.Appearance ->
                                         "Theme: ${settings.theme.label} · Library density: ${densityLabel(settings.density)}"
                                     Category.Playback ->
-                                        "Default quality: $qualityLabel · Autoplay ${onOff(settings.autoplayNext)}"
+                                        "Default quality: $defaultQuality · Autoplay ${onOff(settings.autoplayNext)}"
                                     Category.Services ->
                                         Service.entries.joinToString(" · ") {
-                                            "${it.title}: ${trackers.getValue(it).label}"
+                                            "${serviceLabel(it)}: ${trackerStatusLabel(trackers.getValue(it))}"
                                         }
                                     Category.Downloads -> "Auto-remove watched ${onOff(settings.autoRemoveWatched)}"
                                     Category.Advanced -> "Image cache · Debug logging ${onOff(settings.debugLogging)}"
-                                    Category.About -> "Version $version"
+                                    Category.About -> "Version ${BuildConfig.VERSION_NAME}"
                                 }
                             SettingsRow(
                                 c.glyph,
                                 c.title,
                                 summary,
-                                modifier = Modifier.takeFocus(c == last),
+                                modifier = Modifier.takeFocus(c == Category.General).opener(c.name),
                                 onClick = {
-                                    last = c
                                     if (c == Category.AudioSubtitles) syncLanguages()
-                                    open(c)
+                                    enter(c)
                                 },
                             ) {
                                 GlyphIcon(Glyph.ChevronRight, 22.dp, Palette.muted)
                             }
                         }
-                Category.General -> {
+                }
+            Category.General ->
+                Page(title, page) {
                     val plexName by produceState<String?>(null) { value = io { core.plexUser()?.name } }
                     SectionTitle("Servers")
                     if (home != null)
@@ -609,7 +688,8 @@ fun SettingsScreen(
                         Glyph.Sort,
                         "Manage libraries",
                         "Choose which libraries and servers Plaivo uses, and their order",
-                        onClick = { open(Category.Libraries) },
+                        Modifier.opener(Category.Libraries.name),
+                        onClick = { enter(Category.Libraries) },
                     ) {
                         GlyphIcon(Glyph.ChevronRight, 22.dp, Palette.muted)
                     }
@@ -632,7 +712,7 @@ fun SettingsScreen(
                         SettingsRow(
                             Glyph.Person,
                             "Sign in with Plex",
-                            "Link this device at plex.tv/link",
+                            if (touch) "Sign in with your browser" else "Link this device at plex.tv/link",
                             onClick = onPlexSignIn,
                         )
                     }
@@ -655,7 +735,7 @@ fun SettingsScreen(
                                         io { core.removeJellyfin(s.id) }
                                         jellyfin = core.jellyfinServers()
                                         onServersChanged()
-                                        runCatching { addServerFocus.requestFocus() }
+                                        addServerFocus.requestFocus()
                                     }
                                 }
                             }
@@ -665,48 +745,49 @@ fun SettingsScreen(
                         Glyph.Add,
                         "Add Jellyfin server",
                         "Sign in with a username and password, or Quick Connect",
-                        Modifier.focusRequester(addServerFocus),
-                        onClick = { adding = true },
+                        Modifier.focusRequester(addServerFocus).opener("add"),
+                        onClick = {
+                            leave("add")
+                            adding = true
+                        },
                     ) {
                         GlyphIcon(Glyph.ChevronRight, 22.dp, Palette.muted)
                     }
                 }
-                Category.Libraries -> {
-                    val ids = libraries.map { it.id }
-                    libraries
-                        .groupBy { it.serverName }
-                        .forEach { (server, libs) ->
-                            SectionTitle(server)
-                            libs.forEachIndexed { i, lib ->
-                                key(lib.id) {
-                                    val hidden = lib.id in settings.hiddenLibraries
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+            Category.Libraries ->
+                Page(title, page) {
+                    val groups = remember(settings, libraries) { core.libraryLayout(settings, libraries).all }
+                    val ids = remember(groups) { groups.flatMap { g -> g.sections.map { it.id } } }
+                    groups.forEach { group ->
+                        val libs = group.sections
+                        SectionTitle(group.name)
+                        libs.forEachIndexed { i, lib ->
+                            key(lib.id) {
+                                val hidden = lib.id in settings.hiddenLibraries
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    SettingsRow(
+                                        if (lib.movies) Glyph.Movie else Glyph.Tv,
+                                        lib.title,
+                                        if (hidden) "Hidden" else "Shown",
+                                        Modifier.weight(1f).takeFocus(lib.id == ids.firstOrNull()),
+                                        onClick = {
+                                            val siblings = libs.map { it.id }
+                                            onEdit { hideLibrary(it, lib.server, siblings, lib.id, !hidden) }
+                                        },
                                     ) {
-                                        SettingsRow(
-                                            if (lib.movies) Glyph.Movie else Glyph.Tv,
-                                            lib.title,
-                                            if (hidden) "Hidden" else "Shown",
-                                            Modifier.weight(1f).takeFocus(lib.id == ids.firstOrNull()),
-                                            onClick = {
-                                                val siblings =
-                                                    libraries.filter { it.server == lib.server }.map { it.id }
-                                                onEdit { hideLibrary(it, lib.server, siblings, lib.id, !hidden) }
-                                            },
-                                        ) {
-                                            Switch(!hidden)
-                                        }
-                                        MoveButton(Glyph.ExpandLess, i > 0) {
-                                            onEdit { moveLibrary(it, ids, lib.id, -1) }
-                                        }
-                                        MoveButton(Glyph.ExpandMore, i < libs.lastIndex) {
-                                            onEdit { moveLibrary(it, ids, lib.id, 1) }
-                                        }
+                                        Switch(!hidden)
+                                    }
+                                    MoveButton(Glyph.ExpandLess, i > 0) { onEdit { moveLibrary(it, ids, lib.id, -1) } }
+                                    MoveButton(Glyph.ExpandMore, i < libs.lastIndex) {
+                                        onEdit { moveLibrary(it, ids, lib.id, 1) }
                                     }
                                 }
                             }
                         }
+                    }
                     val offline = remember { core.offlineServers() }
                     val unlisted =
                         servers.filter { s -> libraries.none { it.server == s.id } } +
@@ -719,7 +800,7 @@ fun SettingsScreen(
                             "All libraries",
                             if (hidden) "Hidden · Plaivo won't connect to this server"
                             else "Couldn't connect, so its libraries aren't listed",
-                            Modifier.takeFocus(libraries.isEmpty() && i == 0),
+                            Modifier.takeFocus(groups.isEmpty() && i == 0),
                             onClick = {
                                 onEdit { hideServer(it, s.id, !hidden) }
                                 if (hidden) onServersChanged()
@@ -728,7 +809,7 @@ fun SettingsScreen(
                             Switch(!hidden)
                         }
                     }
-                    if (libraries.isEmpty() && unlisted.isEmpty())
+                    if (groups.isEmpty() && unlisted.isEmpty())
                         SettingsRow(
                             Glyph.Sort,
                             "No libraries yet",
@@ -736,7 +817,8 @@ fun SettingsScreen(
                             Modifier.takeFocus(true),
                         )
                 }
-                Category.Appearance -> {
+            Category.Appearance ->
+                Page(title, page) {
                     SectionTitle("Display")
                     SettingsRow(
                         Glyph.Palette,
@@ -816,12 +898,13 @@ fun SettingsScreen(
                         Switch(settings.watchedIndicators)
                     }
                 }
-                Category.Playback -> {
+            Category.Playback ->
+                Page(title, page) {
                     SectionTitle("Video")
                     SettingsRow(
                         Glyph.HighQuality,
                         "Default quality",
-                        qualityLabel,
+                        defaultQuality,
                         Modifier.takeFocus(true),
                         onClick = { picker = Picker.Quality },
                     )
@@ -831,9 +914,10 @@ fun SettingsScreen(
                             Glyph.Sort,
                             ruleTargets(r.libraries, libraries),
                             r.quality?.let { "Quality: ${qualityName(it)}" } ?: "Uses your defaults",
+                            Modifier.opener("rule$i"),
                             onClick = {
                                 playbackDraft = i to r
-                                open(Category.PlaybackOverride)
+                                enter(Category.PlaybackOverride, "rule$i")
                             },
                         ) {
                             GlyphIcon(Glyph.ChevronRight, 22.dp, Palette.muted)
@@ -843,9 +927,10 @@ fun SettingsScreen(
                         Glyph.Add,
                         "Add override",
                         "Pick libraries and the quality to use",
+                        Modifier.opener("add"),
                         onClick = {
                             playbackDraft = null to PlaybackRule(emptyList(), null, null)
-                            open(Category.PlaybackOverride)
+                            enter(Category.PlaybackOverride, "add")
                         },
                     )
                     SectionTitle("Up next")
@@ -909,7 +994,7 @@ fun SettingsScreen(
                     SectionTitle("Seeking")
                     RangeRow(
                         "Small step",
-                        "Left and right on the remote",
+                        if (touch) "Double-tap the left or right side of the video" else "Left and right on the remote",
                         settings.seekSmall,
                         "${settings.seekSmall} s",
                         STEPS.seekSmall,
@@ -919,7 +1004,8 @@ fun SettingsScreen(
                     }
                     RangeRow(
                         "Large step",
-                        "Holding left or right, and fast-forward or rewind",
+                        if (touch) "Fast-forward and rewind keys"
+                        else "Holding left or right, and fast-forward or rewind",
                         settings.seekLarge,
                         "${settings.seekLarge} s",
                         STEPS.seekLarge,
@@ -928,15 +1014,16 @@ fun SettingsScreen(
                         onEdit { it.copy(seekLarge = next(it.seekLarge)) }
                     }
                 }
-                Category.PlaybackOverride ->
+            Category.PlaybackOverride ->
+                Page(title, page) {
                     playbackDraft?.let { (index, r) ->
                         val targeted = r.libraries.isNotEmpty()
                         SettingsRow(
                             null,
                             "Libraries",
                             ruleTargets(r.libraries, libraries).ifEmpty { "None" },
-                            Modifier.takeFocus(true),
-                            onClick = { open(Category.PlaybackOverrideLibraries) },
+                            Modifier.takeFocus(true).opener(Category.PlaybackOverrideLibraries.name),
+                            onClick = { enter(Category.PlaybackOverrideLibraries) },
                         ) {
                             GlyphIcon(Glyph.ChevronRight, 22.dp, Palette.muted)
                         }
@@ -956,7 +1043,7 @@ fun SettingsScreen(
                                         )
                                     }
                                     playbackDraft = null
-                                    open(Category.Playback)
+                                    go(Category.Playback)
                                 }
                             },
                         )
@@ -970,24 +1057,28 @@ fun SettingsScreen(
                                         s.copy(playbackRules = s.playbackRules.filterIndexed { i, _ -> i != index })
                                     }
                                     playbackDraft = null
-                                    open(Category.Playback)
+                                    go(Category.Playback)
                                 },
                             )
                     }
-                Category.PlaybackOverrideLibraries ->
+                }
+            Category.PlaybackOverrideLibraries ->
+                Page(title, page) {
                     playbackDraft?.let { (index, r) ->
                         LibraryPicker(libraries, r.libraries, { Modifier.takeFocus(it) }) {
                             playbackDraft = index to r.copy(libraries = it)
                         }
                     }
-                Category.AudioSubtitles -> {
+                }
+            Category.AudioSubtitles ->
+                Page(title, page) {
                     SectionTitle("Languages")
                     SettingsRow(
                         null,
                         "Audio language",
                         languageName(settings.audioLanguage),
-                        Modifier.takeFocus(true),
-                        onClick = { open(Category.AudioLanguage) },
+                        Modifier.takeFocus(true).opener(Category.AudioLanguage.name),
+                        onClick = { enter(Category.AudioLanguage) },
                     ) {
                         GlyphIcon(Glyph.ChevronRight, 22.dp, Palette.muted)
                     }
@@ -995,7 +1086,8 @@ fun SettingsScreen(
                         null,
                         "Subtitle language",
                         languageName(settings.subtitleLanguage),
-                        onClick = { open(Category.SubtitleLanguage) },
+                        Modifier.opener(Category.SubtitleLanguage.name),
+                        onClick = { enter(Category.SubtitleLanguage) },
                     ) {
                         GlyphIcon(Glyph.ChevronRight, 22.dp, Palette.muted)
                     }
@@ -1013,9 +1105,10 @@ fun SettingsScreen(
                             Glyph.Sort,
                             ruleTargets(r.libraries, libraries),
                             ruleDetail(r),
+                            Modifier.opener("rule$i"),
                             onClick = {
                                 draft = i to r
-                                open(Category.Override)
+                                enter(Category.Override, "rule$i")
                             },
                         ) {
                             GlyphIcon(Glyph.ChevronRight, 22.dp, Palette.muted)
@@ -1025,9 +1118,10 @@ fun SettingsScreen(
                         Glyph.Add,
                         "Add override",
                         "Pick libraries and the languages to use",
+                        Modifier.opener("add"),
                         onClick = {
                             draft = null to LanguageRule(emptyList(), emptyList(), emptyList(), SubtitleMode.ALWAYS)
-                            open(Category.Override)
+                            enter(Category.Override, "add")
                         },
                     )
                     SectionTitle("Subtitle style")
@@ -1083,18 +1177,16 @@ fun SettingsScreen(
                         onEdit { it.copy(subtitlePosition = 100u - next(it.subtitleLift)) }
                     }
                 }
-                Category.Override ->
+            Category.Override ->
+                Page(title, page) {
                     draft?.let { (index, r) ->
                         val targeted = r.libraries.isNotEmpty()
                         SettingsRow(
                             null,
                             "Libraries",
-                            r.libraries
-                                .mapNotNull { id -> libraries.firstOrNull { it.id == id }?.title }
-                                .joinToString()
-                                .ifEmpty { "None" },
-                            Modifier.takeFocus(true),
-                            onClick = { open(Category.OverrideLibraries) },
+                            ruleTargets(r.libraries, libraries).ifEmpty { "None" },
+                            Modifier.takeFocus(true).opener(Category.OverrideLibraries.name),
+                            onClick = { enter(Category.OverrideLibraries) },
                         ) {
                             GlyphIcon(Glyph.ChevronRight, 22.dp, Palette.muted)
                         }
@@ -1102,7 +1194,8 @@ fun SettingsScreen(
                             null,
                             "Audio languages",
                             r.audio.joinToString { languageName(it) }.ifEmpty { "Account default" },
-                            onClick = { open(Category.OverrideAudio) },
+                            Modifier.opener(Category.OverrideAudio.name),
+                            onClick = { enter(Category.OverrideAudio) },
                         ) {
                             GlyphIcon(Glyph.ChevronRight, 22.dp, Palette.muted)
                         }
@@ -1110,7 +1203,8 @@ fun SettingsScreen(
                             null,
                             "Subtitle languages",
                             r.subtitles.joinToString { languageName(it) }.ifEmpty { "Account default" },
-                            onClick = { open(Category.OverrideSubtitles) },
+                            Modifier.opener(Category.OverrideSubtitles.name),
+                            onClick = { enter(Category.OverrideSubtitles) },
                         ) {
                             GlyphIcon(Glyph.ChevronRight, 22.dp, Palette.muted)
                         }
@@ -1139,7 +1233,7 @@ fun SettingsScreen(
                                         )
                                     }
                                     draft = null
-                                    open(Category.AudioSubtitles)
+                                    go(Category.AudioSubtitles)
                                 }
                             },
                         )
@@ -1153,22 +1247,26 @@ fun SettingsScreen(
                                         s.copy(languageRules = s.languageRules.filterIndexed { i, _ -> i != index })
                                     }
                                     draft = null
-                                    open(Category.AudioSubtitles)
+                                    go(Category.AudioSubtitles)
                                 },
                             )
                     }
-                Category.OverrideLibraries ->
+                }
+            Category.OverrideLibraries ->
+                Page(title, page) {
                     draft?.let { (index, r) ->
                         LibraryPicker(libraries, r.libraries, { Modifier.takeFocus(it) }) {
                             draft = index to r.copy(libraries = it)
                         }
                     }
-                Category.OverrideAudio,
-                Category.OverrideSubtitles ->
-                    draft?.let { (index, r) ->
-                        val subtitles = category == Category.OverrideSubtitles
-                        val order = if (subtitles) r.subtitles else r.audio
-                        languages().forEachIndexed { i, l ->
+                }
+            Category.OverrideAudio,
+            Category.OverrideSubtitles ->
+                draft?.let { (_, r) ->
+                    val subtitles = category == Category.OverrideSubtitles
+                    val order = if (subtitles) r.subtitles else r.audio
+                    LazyPage(title, page, rememberLazyListState()) {
+                        itemsIndexed(LANGUAGES, key = { _, l -> l.code }) { i, l ->
                             val at = order.indexOf(l.code)
                             SettingsRow(
                                 null,
@@ -1176,62 +1274,58 @@ fun SettingsScreen(
                                 "",
                                 Modifier.takeFocus(i == 0),
                                 at >= 0,
-                                {
-                                    val next = if (at >= 0) order - l.code else order + l.code
-                                    draft = index to if (subtitles) r.copy(subtitles = next) else r.copy(audio = next)
-                                },
+                                { toggleLanguage(l.code, subtitles) },
                             ) {
                                 if (at >= 0) Value("${at + 1}")
                             }
                         }
                     }
-                Category.AudioLanguage,
-                Category.SubtitleLanguage -> {
-                    val subtitles = category == Category.SubtitleLanguage
-                    val all = remember { listOf(Language("", "Any")) + languages() }
-                    val current = if (subtitles) settings.subtitleLanguage else settings.audioLanguage
-                    val focus = if (all.any { it.code == current }) current else ""
-                    all.forEach { l ->
+                }
+            Category.AudioLanguage,
+            Category.SubtitleLanguage -> {
+                val subtitles = category == Category.SubtitleLanguage
+                val current = if (subtitles) settings.subtitleLanguage else settings.audioLanguage
+                val target = ANY_LANGUAGES.indexOfFirst { it.code == current }.coerceAtLeast(0)
+                LazyPage(title, page, rememberLazyListState(target)) {
+                    itemsIndexed(ANY_LANGUAGES, key = { _, l -> l.code }) { i, l ->
                         val selected = l.code == current
                         SettingsRow(
                             null,
                             l.name,
                             "",
-                            Modifier.takeFocus(l.code == focus),
+                            Modifier.takeFocus(i == target),
                             selected,
-                            {
-                                editLanguages {
-                                    if (subtitles) it.copy(subtitles = l.code) else it.copy(audio = l.code)
-                                }
-                            },
+                            { pickLanguage(l.code, subtitles) },
                         ) {
                             if (selected) GlyphIcon(Glyph.Check, 20.dp, Palette.text)
                         }
                     }
                 }
-                Category.Services -> {
+            }
+            Category.Services ->
+                Page(title, page) {
                     Service.entries.forEach { s ->
                         val status = trackers.getValue(s)
-                        SectionTitle(s.title)
+                        SectionTitle(serviceLabel(s))
                         if (!status.configured) {
                             SettingsRow(
                                 Glyph.Person,
-                                s.title,
+                                serviceLabel(s),
                                 "Not configured in this build",
-                                Modifier.takeFocus(s == lastService),
+                                Modifier.takeFocus(s == Service.entries.first()),
                             )
                             return@forEach
                         }
                         SettingsRow(
                             Glyph.Person,
                             "Account",
-                            status.label,
-                            Modifier.takeFocus(s == lastService),
+                            trackerStatusLabel(status),
+                            Modifier.takeFocus(s == Service.entries.first()).opener(s.name),
                             onClick = {
-                                lastService = s
                                 if (status.signedIn) {
                                     editTrackers { core.trackerSignOut(s) }
                                 } else {
+                                    leave(s.name)
                                     connecting = s
                                 }
                             },
@@ -1241,7 +1335,7 @@ fun SettingsScreen(
                         SettingsRow(
                             Glyph.Check,
                             "Scrobble",
-                            "Send what you watch to ${s.title}",
+                            "Send what you watch to ${serviceLabel(s)}",
                             onClick = { editTrackers { core.setTrackerScrobble(s, !status.scrobble) } },
                         ) {
                             Switch(status.scrobble)
@@ -1258,7 +1352,8 @@ fun SettingsScreen(
                         }
                     }
                 }
-                Category.Downloads -> {
+            Category.Downloads ->
+                Page(title, page) {
                     SectionTitle("Location")
                     val root = DownloadQueue.root
                     val free by produceState<ULong?>(null) { value = io { freeSpace(root) } }
@@ -1275,7 +1370,8 @@ fun SettingsScreen(
                         Switch(settings.autoRemoveWatched)
                     }
                 }
-                Category.Advanced -> {
+            Category.Advanced ->
+                Page(title, page) {
                     SectionTitle("Storage")
                     SettingsRow(
                         Glyph.Refresh,
@@ -1304,26 +1400,29 @@ fun SettingsScreen(
                         Switch(settings.debugLogging)
                     }
                 }
-                Category.About -> {
+            Category.About ->
+                Page(title, page) {
                     SectionTitle("Plaivo")
                     SettingsRow(
                         Glyph.PlayCircle,
                         "Plaivo",
-                        "Version $version",
-                        modifier = Modifier.takeFocus(!fromLicenses),
+                        "Version ${BuildConfig.VERSION_NAME}",
+                        Modifier.takeFocus(true),
                     )
                     SettingsRow(
                         Glyph.Info,
                         "Open-source licenses",
                         "Kotlin, AndroidX, Media3 and the Rust crates",
-                        Modifier.takeFocus(fromLicenses),
-                        onClick = { licenses = true },
+                        Modifier.opener("licenses"),
+                        onClick = {
+                            leave("licenses")
+                            licenses = true
+                        },
                     ) {
                         GlyphIcon(Glyph.ChevronRight, 22.dp, Palette.muted)
                     }
                     Note("Plaivo uses Trakt but is not endorsed or certified by Trakt.")
                 }
-            }
         }
     }
 }
@@ -1355,7 +1454,7 @@ private fun StepperRow(
                 if (e.type == KeyEventType.KeyDown) step(by)
                 true
             }
-    SettingsRow(glyph, title, detail, keys, onClick = { if (!touch) onReset() }) {
+    SettingsRow(glyph, title, detail, keys, onClick = onReset.takeUnless { touch }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             StepArrow(Glyph.ChevronLeft, canLower) { step(-1) }
             Text(
@@ -1504,7 +1603,7 @@ fun SettingsRow(
     detail: String,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
-    onClick: () -> Unit = {},
+    onClick: (() -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null,
     trailing: @Composable () -> Unit = {},
 ) {
@@ -1533,25 +1632,19 @@ fun SettingsRow(
             trailing()
         }
     }
+    val color = if (selected) Palette.tint(0.10f) else Palette.surface
     if (touch) {
-        TouchSurface(
-            onClick = onClick,
-            modifier = modifier.fillMaxWidth(),
-            shape = shape,
-            color = if (selected) Palette.tint(0.10f) else Palette.surface,
-            contentColor = Palette.text,
-            content = content,
-        )
+        if (onClick == null) TouchSurface(modifier.fillMaxWidth(), shape, color, Palette.text, content = content)
+        else
+            TouchSurface(
+                onClick = onClick,
+                modifier = modifier.fillMaxWidth(),
+                shape = shape,
+                color = color,
+                contentColor = Palette.text,
+                content = content,
+            )
         return
     }
-    FocusSurface(
-        onClick,
-        modifier.fillMaxWidth(),
-        shape,
-        if (selected) Palette.tint(0.10f) else Palette.surface,
-        Palette.text,
-        Palette.tint(0.12f),
-    ) {
-        content()
-    }
+    FocusSurface(onClick ?: {}, modifier.fillMaxWidth(), shape, color, Palette.text, Palette.tint(0.12f)) { content() }
 }

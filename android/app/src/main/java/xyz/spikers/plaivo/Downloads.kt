@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.storage.StorageManager
 import android.text.format.Formatter
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +28,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -38,6 +38,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -67,9 +68,12 @@ object DownloadQueue : DownloadListener {
         background.launch {
             core.startDownloads(root.absolutePath, this@DownloadQueue)
             for (unit in signal) {
-                val list = core.downloads()
-                entries.value = list
-                DownloadService.sync(app, list)
+                runCatching {
+                        val list = core.downloads()
+                        entries.value = list
+                        DownloadService.sync(app, list)
+                    }
+                    .onFailure { Log.e("Plaivo", "download snapshot failed", it) }
             }
         }
     }
@@ -85,7 +89,7 @@ fun freeSpace(dir: File): ULong {
 
 fun fmtSize(bytes: ULong): String = Formatter.formatShortFileSize(App.instance, bytes.toLong())
 
-private fun Download.detail(available: Boolean): String {
+private fun Download.detail(): String {
     val size = if (total > 0uL) "${fmtSize(bytes)} of ${fmtSize(total)}" else ""
     val status =
         when (state) {
@@ -93,7 +97,7 @@ private fun Download.detail(available: Boolean): String {
                 listOf(if (total > 0uL) "${bytes * 100uL / total}%" else "Starting", size)
                     .filter(String::isNotEmpty)
                     .joinToString(" · ")
-            DownloadState.QUEUED -> if (available) "Queued" else "Server unavailable"
+            DownloadState.QUEUED -> if (canRun) "Queued" else "Server unavailable"
             DownloadState.PAUSED -> listOf("Paused", size).filter(String::isNotEmpty).joinToString(" · ")
             DownloadState.FAILED -> "Failed: $error"
             DownloadState.DONE -> "Downloaded"
@@ -102,16 +106,15 @@ private fun Download.detail(available: Boolean): String {
 }
 
 @Composable
-fun DownloadsScreen(play: (MediaCard) -> Unit) {
-    val entries by DownloadQueue.entries.collectAsState()
+fun DownloadsScreen(play: (server: String, key: String) -> Unit) {
+    val entries by DownloadQueue.entries.collectAsStateWithLifecycle()
     val touch = LocalTouch.current
     val inset = if (touch) 0.dp else 7.dp
     val queue = entries.filter { it.state != DownloadState.DONE }
-    val done = entries.filter { it.state == DownloadState.DONE }.map { "${it.server}/${it.key}/${it.watched}" }
+    val done = entries.filter { it.state == DownloadState.DONE }.map { "${it.id}/${it.watched}" }
     val library by produceState(emptyList<MediaCard>(), done) { value = io { core.offlineLibrary() } }
     val free by produceState<ULong?>(null, done) { value = io { freeSpace(DownloadQueue.root) } }
-    val servers = remember { core.servers().map { it.id }.toSet() }
-    val keys = queue.map { "q/${it.server}/${it.key}" } + library.map { "${it.server}/${it.key}" }
+    val keys = remember(queue, library) { queue.map { "q/${it.id}" } + library.map { it.id } }
     val header = remember { FocusRequester() }
     val (tracked) = keepFocus(keys, header)
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -159,16 +162,8 @@ fun DownloadsScreen(play: (MediaCard) -> Unit) {
                     }
                 }
             }
-            itemsIndexed(
-                queue,
-                key = { _, d -> "q/${d.server}/${d.key}" },
-                span = { _, _ -> GridItemSpan(maxLineSpan) },
-            ) { i, d ->
-                QueueRow(
-                    d,
-                    d.server in servers,
-                    Modifier.tracked("q/${d.server}/${d.key}", i).padding(horizontal = inset),
-                )
+            itemsIndexed(queue, key = { _, d -> "q/${d.id}" }, span = { _, _ -> GridItemSpan(maxLineSpan) }) { i, d ->
+                QueueRow(d, Modifier.tracked("q/${d.id}", i).padding(horizontal = inset))
             }
             if (library.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -181,12 +176,11 @@ fun DownloadsScreen(play: (MediaCard) -> Unit) {
                     )
                 }
             }
-            itemsIndexed(library, key = { _, card -> "${card.server}/${card.key}" }) { i, card ->
-                Box(
-                    Modifier.fillMaxWidth().tracked("${card.server}/${card.key}", queue.size + i),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    MediaTile(card, wide = false, if (touch) Modifier.fillMaxWidth() else Modifier) { play(card) }
+            itemsIndexed(library, key = { _, card -> card.id }) { i, card ->
+                Box(Modifier.fillMaxWidth().tracked(card.id, queue.size + i), contentAlignment = Alignment.TopCenter) {
+                    MediaTile(card, wide = false, if (touch) Modifier.fillMaxWidth() else Modifier) {
+                        play(card.server, card.key)
+                    }
                 }
             }
         }
@@ -194,13 +188,13 @@ fun DownloadsScreen(play: (MediaCard) -> Unit) {
 }
 
 @Composable
-private fun QueueRow(d: Download, available: Boolean, modifier: Modifier) {
+private fun QueueRow(d: Download, modifier: Modifier) {
     val running = d.state == DownloadState.QUEUED || d.state == DownloadState.DOWNLOADING
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         SettingsRow(
             Glyph.Download,
             d.title,
-            d.detail(available),
+            d.detail(),
             Modifier.weight(1f),
             onClick = {
                 background.launch {
@@ -227,18 +221,19 @@ private fun QueueRow(d: Download, available: Boolean, modifier: Modifier) {
     }
 }
 
-fun download(context: Context, card: MediaCard, scope: DownloadScope) {
+fun download(context: Context, server: String, key: String, scope: DownloadScope) {
     if (
         Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     ) {
         (context as? Activity)?.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
     }
+    val app = context.applicationContext
     background.launch {
-        val error = runCatching { core.download(card.server, card.key, scope) }.exceptionOrNull()
+        val error = runCatching { core.download(server, key, scope) }.exceptionOrNull()
         withContext(Dispatchers.Main) {
             Toast.makeText(
-                    context,
+                    app,
                     error?.let { "Could not download: ${it.message}" } ?: "Added to Downloads",
                     Toast.LENGTH_SHORT,
                 )

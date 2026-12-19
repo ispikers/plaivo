@@ -71,20 +71,13 @@ impl Services {
         let signed_in: Vec<&str> = Service::ALL
             .into_iter()
             .filter(|&s| self.trackers.status(s).signed_in)
-            .map(name)
+            .map(Service::name)
             .collect();
         match signed_in.is_empty() {
             false => format!("Signed in: {}", signed_in.join(", ")),
             true if Service::ALL.into_iter().any(Service::configured) => "Not signed in".into(),
             true => "Not configured".into(),
         }
-    }
-}
-
-fn name(s: Service) -> &'static str {
-    match s {
-        Service::Trakt => "Trakt",
-        Service::Mal => "MyAnimeList",
     }
 }
 
@@ -126,14 +119,6 @@ fn qr_code((n, modules): (usize, Arc<[bool]>)) -> impl IntoElement {
         },
     )
     .size(px(QR_SIZE))
-}
-
-fn failure(e: &SignInFailure) -> String {
-    match e {
-        SignInFailure::Expired => "The sign-in request expired. Try again.".into(),
-        SignInFailure::Denied => "Sign-in was denied.".into(),
-        SignInFailure::Other { reason } => format!("Sign-in failed: {reason}"),
-    }
 }
 
 impl Plaivo {
@@ -256,8 +241,8 @@ impl Plaivo {
                 }
                 this.services.pending = None;
                 match r {
-                    Poll::Failed(e) => this.services.error = Some((service, failure(&e).into())),
-                    Poll::Done => log::info!("{} signed in", name(service)),
+                    Poll::Failed(e) => this.services.error = Some((service, e.message().into())),
+                    Poll::Done => log::info!("{} signed in", service.name()),
                     Poll::Pending => {}
                 }
             },
@@ -270,21 +255,21 @@ impl Plaivo {
     }
 
     fn render_service(&self, service: Service, cx: &mut Context<Self>) -> Div {
-        let id = name(service);
+        let id = service.name();
         let st = self.services.trackers.status(service);
         let pending = self
             .services
             .pending
             .as_ref()
             .filter(|p| p.service == service && !st.signed_in);
-        let (status, button) = match (st.configured, st.signed_in, pending.is_some()) {
-            (false, ..) => ("Not configured", None),
-            (_, true, _) => ("Signed in", Some(("Disconnect", false))),
-            (_, _, true) => ("Not signed in", Some(("Cancel", false))),
-            _ => ("Not signed in", Some(("Connect", true))),
+        let button = match (st.configured, st.signed_in, pending.is_some()) {
+            (false, ..) => None,
+            (_, true, _) => Some(("Disconnect", false)),
+            (_, _, true) => Some(("Cancel", false)),
+            _ => Some(("Connect", true)),
         };
         let account =
-            row((id, 0usize), Some(Icon::Person), "Account", status).when_some(
+            row((id, 0usize), Some(Icon::Person), "Account", st.label()).when_some(
                 button,
                 |d, (label, primary)| {
                     d.child(pill((id, 1usize), label, None, primary).on_click(
@@ -338,7 +323,7 @@ impl Plaivo {
 
     pub fn render_sign_in(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.services.pending.as_ref()?;
-        let title = name(p.service);
+        let title = p.service.name();
         let close = cx.listener(|this, _, _, cx| {
             this.services.leave();
             cx.notify();

@@ -67,12 +67,16 @@ pub struct Context {
     pub continue_watching: bool,
 }
 
-pub fn actions(it: &Item, c: &Context) -> Vec<Action> {
-    let library = c.local
+pub fn in_library(it: &Item, local: bool) -> bool {
+    local
         && matches!(
             it.kind,
             ItemKind::Movie | ItemKind::Episode | ItemKind::Show | ItemKind::Season
-        );
+        )
+}
+
+pub fn actions(it: &Item, c: &Context) -> Vec<Action> {
+    let library = in_library(it, c.local);
     let in_progress = c.local
         && it.view_offset.is_some_and(|o| o > 0)
         && matches!(it.kind, ItemKind::Movie | ItemKind::Episode);
@@ -219,6 +223,17 @@ mod tests {
             watchlisted: None,
             continue_watching: false,
         }
+    }
+
+    #[test]
+    fn only_local_playable_kinds_are_library_items() {
+        let of = |kind| Item {
+            kind,
+            ..Default::default()
+        };
+        assert!(in_library(&of(ItemKind::Season), true));
+        assert!(!in_library(&of(ItemKind::Season), false));
+        assert!(!in_library(&of(ItemKind::Person), true));
     }
 
     #[test]

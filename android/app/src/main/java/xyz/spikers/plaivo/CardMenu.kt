@@ -1,6 +1,6 @@
 package xyz.spikers.plaivo
 
-import android.content.Intent
+import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -29,11 +29,14 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,21 +61,58 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.plaivo_ffi.Action
 import uniffi.plaivo_ffi.Card as MediaCard
 import uniffi.plaivo_ffi.DownloadScope
 import uniffi.plaivo_ffi.ItemKind
 import uniffi.plaivo_ffi.ItemMenu
 import uniffi.plaivo_ffi.actionLabel
-import uniffi.plaivo_ffi.discoverId
 
-private enum class MenuPage {
-    Main,
-    Versions,
-    Info,
-    Rate,
+data class MenuTarget(val server: String, val key: String, val kind: ItemKind, val title: String, val subtitle: String)
+
+val MediaCard.menuTarget
+    get() = MenuTarget(server, key, kind, title, subtitle)
+
+class ItemActions(private val app: Context, private val onChanged: State<() -> Unit>) {
+    private var busy = false
+
+    fun <T> run(call: () -> T, message: (Result<T>) -> String): Boolean {
+        if (busy) return false
+        busy = true
+        background.launch {
+            val result = runCatching(call)
+            withContext(Dispatchers.Main) {
+                busy = false
+                Toast.makeText(app, message(result), Toast.LENGTH_SHORT).show()
+                if (result.isSuccess) onChanged.value()
+            }
+        }
+        return true
+    }
+
+    fun menuAction(server: String, key: String, action: Action) =
+        run({ core.menuAction(server, key, action) }) { r -> r.getOrElse { "Could not update: ${it.message}" } }
+}
+
+@Composable
+fun rememberItemActions(onChanged: () -> Unit): ItemActions {
+    val app = LocalContext.current.applicationContext
+    val changed = rememberUpdatedState(onChanged)
+    return remember(app) { ItemActions(app, changed) }
+}
+
+private enum class MenuPage(val opener: Action?) {
+    Main(null),
+    Versions(Action.VERSIONS),
+    Info(Action.FILE_INFO),
+    Rate(Action.RATE),
 }
 
 private val INFO_STEP = 120.dp
@@ -112,62 +152,49 @@ private fun downloadScopes(kind: ItemKind) =
     }
 
 @Composable
-fun CardMenu(card: MediaCard, onDismiss: () -> Unit, onChanged: () -> Unit, onDetails: (() -> Unit)?) {
+fun CardMenu(card: MenuTarget, onDismiss: () -> Unit, onChanged: () -> Unit, onDetails: (() -> Unit)?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val entries by DownloadQueue.entries.collectAsState()
-    val saved = entries.any { it.server == card.server && it.key == card.key }
+    val actions = rememberItemActions(onChanged)
+    val entries = DownloadQueue.entries.collectAsStateWithLifecycle()
+    val saved by
+        remember(card.server, card.key) {
+            derivedStateOf { entries.value.any { it.server == card.server && it.key == card.key } }
+        }
     var menu by remember { mutableStateOf<ItemMenu?>(null) }
     var failed by remember { mutableStateOf<String?>(null) }
     var page by remember { mutableStateOf(MenuPage.Main) }
+    var from by remember { mutableStateOf(MenuPage.Main) }
     var pressed by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
-    val local = remember(card.server) { card.server != discoverId() }
     LaunchedEffect(card) {
         suspend fun load(cached: Boolean, watchlisted: Boolean = false) = io {
             runCatching { core.itemMenu(card.server, card.key, cached, watchlisted) }
         }
         load(cached = true).onSuccess { menu = it }
-        load(cached = false).onSuccess { menu = it }.onFailure { failed = it.message }
-        if (io { core.onWatchlist(card.server, card.key) })
-            load(cached = true, watchlisted = true).onSuccess { menu = it }
+        coroutineScope {
+            val watchlisted = async { io { core.onWatchlist(card.server, card.key) } }
+            val live = load(cached = false).onFailure { failed = it.message }
+            (if (watchlisted.await()) load(cached = true, watchlisted = true) else live).onSuccess { menu = it }
+        }
     }
-    fun player(key: String = card.key, extras: Intent.() -> Unit = {}) {
-        context.startActivity(
-            Intent(context, PlayerActivity::class.java)
-                .putExtra("server", card.server)
-                .putExtra("key", key)
-                .apply(extras)
-        )
+    val back = {
+        from = page
+        page = MenuPage.Main
+    }
+    fun player(key: String = card.key, fromStart: Boolean = false, version: Int = 0) {
+        context.startActivity(PlayerActivity.intent(context, card.server, key, fromStart, version))
         onDismiss()
     }
-    var busy by remember { mutableStateOf(false) }
     fun run(action: Action) {
-        if (busy) return
-        busy = true
-        scope.launch {
-            val result = io { runCatching { core.menuAction(card.server, card.key, action) } }
-            Toast.makeText(context, result.getOrElse { "Could not update: ${it.message}" }, Toast.LENGTH_SHORT).show()
-            if (result.isSuccess) onChanged()
-            onDismiss()
-        }
+        if (actions.menuAction(card.server, card.key, action)) onDismiss()
     }
     fun rate(stars: UByte?) {
-        if (busy) return
-        busy = true
-        scope.launch {
-            val result = io { runCatching { core.rate(card.server, card.key, stars) } }
-            Toast.makeText(
-                    context,
-                    result.fold(
-                        { stars?.let { "Rated $it of 5" } ?: "Rating cleared" },
-                        { "Could not rate: ${it.message}" },
-                    ),
-                    Toast.LENGTH_SHORT,
-                )
-                .show()
-            onDismiss()
-        }
+        val started =
+            actions.run({ core.rate(card.server, card.key, stars) }) { r ->
+                r.fold({ stars?.let { "Rated $it of 5" } ?: "Rating cleared" }, { "Could not rate: ${it.message}" })
+            }
+        if (started) onDismiss()
     }
     val touch = LocalTouch.current
     val scroll = remember(page) { ScrollState(0) }
@@ -176,7 +203,7 @@ fun CardMenu(card: MediaCard, onDismiss: () -> Unit, onChanged: () -> Unit, onDe
         card.subtitle,
         scroll,
         page != MenuPage.Main,
-        { page = MenuPage.Main },
+        back,
         onDismiss,
         Modifier.onPreviewKeyEvent { e ->
             if (touch || e.key !in CONFIRM_KEYS) return@onPreviewKeyEvent false
@@ -194,79 +221,89 @@ fun CardMenu(card: MediaCard, onDismiss: () -> Unit, onChanged: () -> Unit, onDe
         val m = menu
         when (page) {
             MenuPage.Main -> {
-                var focus = true
-                fun mod() = if (focus) Modifier.focusRequester(first).also { focus = false } else Modifier
+                val anchor = from.opener?.takeIf { m?.actions?.contains(it) == true }
+                var focus = anchor == null
+                fun mod(a: Action?) =
+                    when {
+                        a != null && a == anchor -> Modifier.focusRequester(first)
+                        focus -> Modifier.focusRequester(first).also { focus = false }
+                        else -> Modifier
+                    }
                 if (m == null)
                     Text(failed?.let { "Could not load: $it" } ?: "Loading…", fontSize = 14.sp, color = Palette.muted)
                 m?.actions?.forEach { a ->
-                    when (a) {
-                        Action.DETAILS ->
-                            onDetails?.let { details ->
-                                SettingsRow(
-                                    a.glyph,
-                                    actionLabel(a),
-                                    "",
-                                    mod(),
-                                    onClick = {
-                                        details()
-                                        onDismiss()
-                                    },
-                                )
-                            }
-                        Action.SEASON -> Unit
-                        Action.DOWNLOAD ->
-                            if (saved) {
-                                SettingsRow(
-                                    Glyph.Close,
-                                    "Remove download",
-                                    "Deletes it from this device",
-                                    mod(),
-                                    onClick = {
-                                        background.launch { core.removeDownload(card.server, card.key) }
-                                        onDismiss()
-                                    },
-                                )
-                            } else {
-                                downloadScopes(card.kind).forEach { (label, s) ->
+                    key(a) {
+                        when (a) {
+                            Action.DETAILS ->
+                                onDetails?.let { details ->
                                     SettingsRow(
-                                        Glyph.Download,
-                                        label,
+                                        a.glyph,
+                                        actionLabel(a),
                                         "",
-                                        mod(),
+                                        mod(a),
                                         onClick = {
-                                            download(context, card, s)
+                                            details()
                                             onDismiss()
                                         },
                                     )
                                 }
-                            }
-                        else ->
-                            SettingsRow(
-                                a.glyph,
-                                actionLabel(a),
-                                "",
-                                mod(),
-                                onClick = {
-                                    when (a) {
-                                        Action.FROM_START -> player { putExtra("fromStart", true) }
-                                        Action.TRAILER -> m.trailerKey?.let { player(it) }
-                                        Action.RATE -> page = MenuPage.Rate
-                                        Action.VERSIONS -> page = MenuPage.Versions
-                                        Action.FILE_INFO -> page = MenuPage.Info
-                                        else -> run(a)
+                            Action.SEASON -> Unit
+                            Action.DOWNLOAD ->
+                                if (saved) {
+                                    SettingsRow(
+                                        Glyph.Close,
+                                        "Remove download",
+                                        "Deletes it from this device",
+                                        mod(a),
+                                        onClick = {
+                                            background.launch { core.removeDownload(card.server, card.key) }
+                                            onDismiss()
+                                        },
+                                    )
+                                } else {
+                                    downloadScopes(card.kind).forEach { (label, s) ->
+                                        key(s) {
+                                            SettingsRow(
+                                                Glyph.Download,
+                                                label,
+                                                "",
+                                                mod(a),
+                                                onClick = {
+                                                    download(context, card.server, card.key, s)
+                                                    onDismiss()
+                                                },
+                                            )
+                                        }
                                     }
-                                },
-                            )
+                                }
+                            else ->
+                                SettingsRow(
+                                    a.glyph,
+                                    actionLabel(a),
+                                    "",
+                                    mod(a),
+                                    onClick = {
+                                        when (a) {
+                                            Action.FROM_START -> player(fromStart = true)
+                                            Action.TRAILER -> m.trailerKey?.let { player(it) }
+                                            Action.RATE -> page = MenuPage.Rate
+                                            Action.VERSIONS -> page = MenuPage.Versions
+                                            Action.FILE_INFO -> page = MenuPage.Info
+                                            else -> run(a)
+                                        }
+                                    },
+                                )
+                        }
                     }
                 }
-                if (local && downloadScopes(card.kind).isNotEmpty() && (!Watch.inRoom || Watch.state?.host == true)) {
+                if (m?.watchTogether == true && (!Watch.inRoom || Watch.state?.host == true)) {
                     SettingsRow(
                         Glyph.Group,
                         "Watch together",
                         if (Watch.inRoom) "Plays it for everyone in the room" else "Starts a room and plays it there",
-                        mod(),
+                        mod(null),
                         onClick = {
-                            Watch.share(card)
+                            Watch.share(card.server, card.key)
                             onDismiss()
                         },
                     )
@@ -279,7 +316,7 @@ fun CardMenu(card: MediaCard, onDismiss: () -> Unit, onChanged: () -> Unit, onDe
                         version.label,
                         version.value,
                         if (i == 0) Modifier.focusRequester(first) else Modifier,
-                        onClick = { player { putExtra("version", i) } },
+                        onClick = { player(version = i) },
                     )
                 }
             MenuPage.Info -> {
@@ -298,7 +335,7 @@ fun CardMenu(card: MediaCard, onDismiss: () -> Unit, onChanged: () -> Unit, onDe
                         if (e.type == KeyEventType.KeyDown) scope.launch { scroll.animateScrollBy(by) }
                         true
                     },
-                    onClick = { page = MenuPage.Main },
+                    onClick = back,
                 )
                 m?.fileInfo?.forEach { line ->
                     Row(
@@ -333,7 +370,7 @@ fun CardMenu(card: MediaCard, onDismiss: () -> Unit, onChanged: () -> Unit, onDe
                 if (current > 0) SettingsRow(Glyph.Close, "Clear rating", "", onClick = { rate(null) })
             }
         }
-        if (!touch) LaunchedEffect(page, menu != null) { runCatching { first.requestFocus() } }
+        if (!touch) LaunchedEffect(page, menu != null) { first.requestFocus() }
     }
 }
 

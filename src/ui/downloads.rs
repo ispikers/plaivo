@@ -1,5 +1,5 @@
 use crate::app::{Card, Nav, Plaivo, card_for, download_root, episode_card, join};
-use crate::downloads::{Entry, State};
+use crate::downloads::{Entry, Listed, State};
 use crate::plex::{DISCOVER_ID, Item, ItemKind};
 use crate::settings::CardPrefs;
 use crate::ui::home::content_width;
@@ -179,6 +179,7 @@ impl Plaivo {
         let entries = self
             .download_entries
             .iter()
+            .map(|l| &l.entry)
             .filter(|e| {
                 &e.server == server
                     && (&e.key == key || e.parents.contains(key) || in_season(&e.key))
@@ -391,15 +392,14 @@ impl Plaivo {
         .detach();
     }
 
-    fn queue_row(&self, e: &Entry, cx: &mut Context<Self>) -> AnyElement {
+    fn queue_row(&self, l: &Listed, cx: &mut Context<Self>) -> AnyElement {
+        let e = &l.entry;
         let status = match e.state {
             State::Downloading if e.total > 0 => {
                 format!("{} of {}", fmt_size(e.bytes), fmt_size(e.total))
             }
             State::Downloading => "Starting…".into(),
-            State::Queued if !self.servers.iter().any(|s| s.id == e.server) => {
-                "Server unavailable".into()
-            }
+            State::Queued if !l.can_run => "Server unavailable".into(),
             State::Queued => "Queued".into(),
             State::Paused => "Paused".into(),
             State::Failed => join(&["Failed".into(), e.error.clone()]),
@@ -499,17 +499,17 @@ impl Plaivo {
         if let Some((server, key)) = self.offline_view.clone() {
             return self.render_offline_item(server, key, window, cx);
         }
-        let queue: Vec<&Entry> = self
+        let queue: Vec<&Listed> = self
             .download_entries
             .iter()
-            .filter(|e| e.state != State::Done)
+            .filter(|l| l.entry.state != State::Done)
             .collect();
         let active = queue
             .iter()
-            .any(|e| matches!(e.state, State::Queued | State::Downloading));
+            .any(|l| matches!(l.entry.state, State::Queued | State::Downloading));
         let stopped = queue
             .iter()
-            .any(|e| matches!(e.state, State::Paused | State::Failed));
+            .any(|l| matches!(l.entry.state, State::Paused | State::Failed));
         let rows: Vec<AnyElement> = queue.iter().map(|e| self.queue_row(e, cx)).collect();
         let queue_empty = queue.is_empty();
         let empty = self.offline_cards.is_empty();

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -21,19 +20,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import uniffi.plaivo_ffi.Section
+import uniffi.plaivo_ffi.ServerSections
 
 @Composable
-fun PhoneLibraries(libraries: List<Section>, empty: @Composable () -> Unit, onOpen: (Section) -> Unit) {
-    val groups = remember(libraries) { libraries.groupBy { it.serverName } }
+fun PhoneLibraries(groups: List<ServerSections>, empty: @Composable () -> Unit, onOpen: (Section) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = Dims.gutter)) {
         item(key = "heading") { Box(Modifier.padding(Dims.gutter)) { Heading("Libraries") } }
-        if (libraries.isEmpty())
+        if (groups.isEmpty())
             item(key = "empty") { Box(Modifier.fillParentMaxWidth().fillParentMaxHeight(0.75f)) { empty() } }
-        groups.forEach { (server, libs) ->
+        groups.forEach { group ->
             if (groups.size > 1)
-                item(key = "server/$server") {
+                item(key = "server/${group.server}") {
                     Text(
-                        server,
+                        group.name,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Palette.muted,
@@ -42,7 +41,7 @@ fun PhoneLibraries(libraries: List<Section>, empty: @Composable () -> Unit, onOp
                         modifier = Modifier.padding(start = Dims.gutter, end = Dims.gutter, top = 12.dp, bottom = 4.dp),
                     )
                 }
-            items(libs, key = { it.server + "/" + it.id }) { lib ->
+            items(group.sections, key = { it.id }) { lib ->
                 Row(
                     Modifier.fillMaxWidth()
                         .clickable { onOpen(lib) }

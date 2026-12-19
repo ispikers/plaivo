@@ -369,7 +369,7 @@ impl Plaivo {
             season: here,
             can_rate: srv.is_some_and(plaivo_core::plex::Server::can_rate),
             can_download: self.downloads.is_some()
-                && !self.download_entries.iter().any(|e| {
+                && !self.download_entries.iter().map(|l| &l.entry).any(|e| {
                     e.server == server
                         && (e.key == it.rating_key || e.parents.contains(&it.rating_key))
                 }),

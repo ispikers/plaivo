@@ -1,16 +1,15 @@
 package xyz.spikers.plaivo
 
 import androidx.compose.animation.core.Easing
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme as TouchMaterialTheme
 import androidx.compose.material3.darkColorScheme as touchDarkScheme
 import androidx.compose.material3.lightColorScheme as touchLightScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -88,11 +87,12 @@ fun plaivoColors() =
 
 @Composable
 fun PlaivoTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    SideEffect { Palette.systemDark = dark }
     MaterialTheme(colorScheme = plaivoColors()) {
         CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.copy(lineHeight = 1.4.em)) {
-            if (LocalTouch.current) TouchMaterialTheme(colorScheme = touchColors(), content = content) else content()
+            if (LocalTouch.current) {
+                val colors = remember(Palette.theme, Palette.systemDark) { touchColors() }
+                TouchMaterialTheme(colorScheme = colors, content = content)
+            } else content()
         }
     }
 }
@@ -170,9 +170,6 @@ enum class Glyph(private val path: String) {
         "M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"
     ),
     PlayCircle("M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 14.5v-9l6 4.5-6 4.5z"),
-    Sparkle(
-        "M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"
-    ),
     Check("M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"),
     Person(
         "M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"

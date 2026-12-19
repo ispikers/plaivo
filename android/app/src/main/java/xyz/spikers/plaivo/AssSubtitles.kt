@@ -37,7 +37,9 @@ fun assMediaSources(context: Context, ass: AssHandler): DefaultMediaSourceFactor
 // Directly above the video: a SurfaceView erases whatever the views below it drew, SRT text included.
 fun PlayerView.addAssSurface(ass: AssHandler) =
     AssSubtitleSurfaceView(context, ass).also {
-        ass.videoFrameCallback = it::requestRender
+        ass.videoFrameCallback = { presentationUs, releaseNs ->
+            if (ass.track != null) it.requestRender(presentationUs, releaseNs)
+        }
         val video = checkNotNull(videoSurfaceView)
         val frame = video.parent as ViewGroup
         frame.addView(it, frame.indexOfChild(video) + 1, LayoutParams(MATCH_PARENT, MATCH_PARENT))

@@ -69,6 +69,14 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 `preBuild` compiles the Rust library and generates the Kotlin bindings, so the first build is slow. `assembleRelease` gives an unsigned APK to sign with `apksigner`. The version name is the crate version; the version code is the git commit count, so commit before building each bundle for Google Play, and build from `main`. Format with `gradlew spotlessApply`, lint with `gradlew lintDebug`.
 
+The release build ships the baseline and startup profile committed under `app/src/release/generated/baselineProfiles`. Regenerate it after big UI changes on an Android TV device or emulator (API 33+, or rooted 28+) where Plaivo's debug build is installed and signed in to a reachable server, then commit the result:
+
+```
+gradlew.bat :app:generateReleaseBaselineProfile "-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true"
+```
+
+The generator (`baselineprofile/`) starts the app, waits for Home, moves through the rows, opens a title and plays it for a few seconds, so it sends real playback reports to the server.
+
 ## Build-time variables
 
 | Variable | Used for |

@@ -74,6 +74,13 @@ impl Service {
             Service::Mal => true,
         }
     }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Service::Trakt => "Trakt",
+            Service::Mal => "MyAnimeList",
+        }
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -126,7 +133,7 @@ impl Default for Account {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Accounts {
     trakt: Account,
@@ -218,6 +225,16 @@ pub struct Status {
     pub scrobble: bool,
 }
 
+impl Status {
+    pub fn label(self) -> &'static str {
+        match (self.configured, self.signed_in) {
+            (false, _) => "Not configured",
+            (true, true) => "Signed in",
+            (true, false) => "Not signed in",
+        }
+    }
+}
+
 pub struct SignIn {
     pub service: Service,
     pub url: String,
@@ -239,6 +256,16 @@ pub enum SignInFailure {
     Expired,
     Denied,
     Other { reason: String },
+}
+
+impl SignInFailure {
+    pub fn message(&self) -> String {
+        match self {
+            SignInFailure::Expired => "The sign-in request expired. Try again.".into(),
+            SignInFailure::Denied => "Sign-in was denied.".into(),
+            SignInFailure::Other { reason } => format!("Sign-in failed: {reason}"),
+        }
+    }
 }
 
 fn rejected(s: Service, resp: &Response) -> Option<SignInFailure> {
@@ -424,6 +451,7 @@ struct Inner {
     configured: [bool; 2],
     shared: Mutex<Shared>,
     queue: Mutex<Queue>,
+    writes: store::Writes,
     tx: Sender<Job>,
 }
 
@@ -460,6 +488,7 @@ impl Trackers {
                 configured,
                 shared,
                 queue,
+                writes: store::Writes::new(),
                 tx,
             })),
             rx,
@@ -657,9 +686,13 @@ impl Inner {
     }
 
     fn update(&self, f: impl FnOnce(&mut Accounts)) {
-        let mut s = self.lock();
-        f(&mut s.accounts);
-        store::write_json(&self.dir.join(ACCOUNTS_FILE), &s.accounts);
+        let save = {
+            let mut s = self.lock();
+            f(&mut s.accounts);
+            self.writes
+                .later(self.dir.join(ACCOUNTS_FILE), s.accounts.clone())
+        };
+        save();
     }
 
     fn token(&self, s: Service) -> Option<Token> {

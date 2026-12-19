@@ -2,14 +2,14 @@ use plaivo_core::downloads::{Downloads, State};
 use plaivo_core::menu::{self, Action, FileInfoLine};
 use plaivo_core::plex::{
     self, Client, Ctx, DISCOVER_ID, Hub, Item, ItemKind, LibraryHub, MarkerKind, Picks, PlexUser,
-    QUALITIES, SORTS, Server, Sort, Source, WATCHLIST_SORT, fmt_bitrate, resolve_playable,
+    QUALITIES, SORTS, Server, Sort, Source, WATCHLIST_SORT, resolve_playable,
 };
 use plaivo_core::prefs::{self, LANGUAGES, LanguagePrefs, LanguageRule, SubtitleMode, TrackInfo};
 use plaivo_core::settings::{
     BLUR_PARAM, COUNTDOWN_STEPS, CardPrefs, DENSITY_LABELS, EpisodePoster, GridSpacing, HomeClock,
-    PlaybackRule, SEEK_LARGE_STEPS, SEEK_SMALL_STEPS, SKIP_DELAY_MAX, SUBTITLE_BACKGROUND_STEPS,
-    SUBTITLE_COLORS, SUBTITLE_LIFT_STEPS, SUBTITLE_SIZE_STEPS, Scale, Settings, SkipMode, Steps,
-    Theme, ViewMode, auto_skip_notice_at, library_key, rank_in,
+    LibrarySection, PlaybackRule, SEEK_LARGE_STEPS, SEEK_SMALL_STEPS, SKIP_DELAY_MAX,
+    SUBTITLE_BACKGROUND_STEPS, SUBTITLE_COLORS, SUBTITLE_LIFT_STEPS, SUBTITLE_SIZE_STEPS, Scale,
+    Settings, SkipMode, Steps, Theme, ViewMode, auto_skip_notice_at, library_key,
 };
 use plaivo_core::trackers::{
     self, Media, PlayState, Poll, Service, SignInFailure, Status, Trackers,
@@ -18,11 +18,15 @@ use plaivo_core::{Account, detail, first, jellyfin, join, store};
 use qrcodegen::{QrCode, QrCodeEcc};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 uniffi::setup_scaffolding!();
 
 mod watch;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 #[derive(Debug, uniffi::Error)]
 #[uniffi(flat_error)]
@@ -260,7 +264,7 @@ pub struct Rating {
     pub value: String,
 }
 
-#[derive(uniffi::Record, Clone)]
+#[derive(uniffi::Record)]
 pub struct CastMember {
     pub id: String,
     pub name: String,
@@ -271,7 +275,7 @@ pub struct CastMember {
 #[derive(uniffi::Record)]
 pub struct Related {
     pub rows: Vec<Row>,
-    pub show_cast: Vec<CastMember>,
+    pub cast: Option<Vec<CastMember>>,
 }
 
 #[derive(uniffi::Record)]
@@ -325,6 +329,7 @@ pub struct ItemMenu {
     pub stars: u8,
     pub versions: Vec<InfoLine>,
     pub file_info: Vec<FileInfoLine>,
+    pub watch_together: bool,
 }
 
 #[uniffi::export]
@@ -432,7 +437,7 @@ pub struct TrackerSession {
 #[uniffi::export]
 impl TrackerSession {
     pub fn poll(&self) -> TrackerPoll {
-        let mut s = self.sign_in.lock().unwrap();
+        let mut s = lock(&self.sign_in);
         match self.trackers.poll_sign_in(&mut s) {
             Poll::Pending => TrackerPoll::Pending {
                 interval_secs: s.interval_secs,
@@ -516,7 +521,7 @@ pub struct Card {
     pub left: Option<String>,
 }
 
-#[derive(uniffi::Record)]
+#[derive(Clone, uniffi::Record)]
 pub struct Section {
     pub id: String,
     pub server: String,
@@ -524,6 +529,30 @@ pub struct Section {
     pub key: String,
     pub title: String,
     pub movies: bool,
+}
+
+impl LibrarySection for Section {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn server(&self) -> &str {
+        &self.server
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct ServerSections {
+    pub server: String,
+    pub name: String,
+    pub sections: Vec<Section>,
+}
+
+#[derive(uniffi::Record)]
+pub struct LibraryLayout {
+    pub home: Option<String>,
+    pub shown: Vec<ServerSections>,
+    pub all: Vec<ServerSections>,
 }
 
 #[derive(uniffi::Record)]
@@ -709,6 +738,7 @@ pub struct Download {
     pub total: u64,
     pub error: String,
     pub watched: bool,
+    pub can_run: bool,
 }
 
 #[derive(uniffi::Object)]
@@ -723,20 +753,20 @@ pub struct Plaivo {
     watch: Mutex<Option<watch::Session>>,
     watch_listener: OnceLock<Arc<dyn watch::WatchListener>>,
     continuing: Mutex<HashMap<String, Hub>>,
-    library_ids: Mutex<HashMap<String, Vec<String>>>,
+    sections: Mutex<HashMap<String, Vec<Section>>>,
     offline: Mutex<Vec<ServerInfo>>,
 }
 
 impl Plaivo {
     fn active_servers(&self) -> Vec<Server> {
-        let mut servers = self.account.lock().unwrap().all_servers();
-        let settings = self.settings.lock().unwrap();
+        let mut servers = lock(&self.account).all_servers();
+        let settings = lock(&self.settings);
         servers.retain(|s| !settings.server_hidden(&s.id));
         servers
     }
 
     fn live_servers(&self) -> Vec<Server> {
-        let home = self.settings.lock().unwrap().home_server.clone();
+        let home = lock(&self.settings).home_server.clone();
         let mut servers = self.active_servers();
         servers.retain(|s| !plex::is_down(&s.id));
         servers.sort_by_key(|s| s.id != home);
@@ -744,12 +774,16 @@ impl Plaivo {
     }
 
     fn card_prefs(&self) -> CardPrefs {
-        self.settings.lock().unwrap().card_prefs()
+        lock(&self.settings).card_prefs()
     }
 }
 
 fn file_url(path: &Path) -> String {
     format!("file://{}", path.display())
+}
+
+fn merged_cast(srv: &Server, own: &[plex::Person], show: &[plex::Person]) -> Vec<CastMember> {
+    cast_members(srv, &detail::merge_cast(own, show, |p| p.tag.as_str()))
 }
 
 fn cast_members(srv: &Server, people: &[plex::Person]) -> Vec<CastMember> {
@@ -833,13 +867,13 @@ impl Plaivo {
             watch: Mutex::new(None),
             watch_listener: OnceLock::new(),
             continuing: Mutex::new(HashMap::new()),
-            library_ids: Mutex::new(HashMap::new()),
+            sections: Mutex::new(HashMap::new()),
             offline: Mutex::new(Vec::new()),
         })
     }
 
     pub fn signed_in(&self) -> bool {
-        self.account.lock().unwrap().token.is_some()
+        lock(&self.account).token.is_some()
     }
 
     pub fn start_sign_in(&self, with_code: bool) -> R<SignIn> {
@@ -876,15 +910,18 @@ impl Plaivo {
         let Some(token) = token else {
             return Ok(false);
         };
-        let mut account = self.account.lock().unwrap();
-        account.token = Some(token);
-        account.save();
+        let save = {
+            let mut account = lock(&self.account);
+            account.token = Some(token);
+            account.save_later()
+        };
+        save();
         Ok(true)
     }
 
     pub fn plex_user(&self) -> Option<PlexUser> {
-        let token = self.account.lock().unwrap().token.clone()?;
-        if let Some((cached, user)) = &*self.plex_user.lock().unwrap()
+        let token = lock(&self.account).token.clone()?;
+        if let Some((cached, user)) = &*lock(&self.plex_user)
             && *cached == token
         {
             return Some(user.clone());
@@ -894,26 +931,27 @@ impl Plaivo {
             .user(&token)
             .inspect_err(|e| log::warn!("plex user: {e}"))
             .ok()?;
-        *self.plex_user.lock().unwrap() = Some((token, user.clone()));
+        *lock(&self.plex_user) = Some((token, user.clone()));
         Some(user)
     }
 
     pub fn sign_out(&self) {
-        {
-            let mut account = self.account.lock().unwrap();
-            let mut settings = self.settings.lock().unwrap();
+        let (save_account, save_settings) = {
+            let mut account = lock(&self.account);
+            let mut settings = lock(&self.settings);
             plaivo_core::sign_out(&mut account, &mut settings);
-            account.save();
-            settings.save();
-        }
-        self.library_ids.lock().unwrap().clear();
-        self.tracked.lock().unwrap().clear();
+            (account.save_later(), settings.save_later())
+        };
+        save_account();
+        save_settings();
+        lock(&self.sections).clear();
+        lock(&self.tracked).clear();
         self.watch_leave();
         self.sync_download_servers();
     }
 
     pub fn jellyfin_servers(&self) -> Vec<JellyfinServer> {
-        let account = self.account.lock().unwrap();
+        let account = lock(&self.account);
         account
             .jellyfin
             .iter()
@@ -927,10 +965,12 @@ impl Plaivo {
     }
 
     pub fn remove_jellyfin(&self, id: String) {
-        let mut account = self.account.lock().unwrap();
-        account.jellyfin.retain(|s| s.id != id);
-        account.save();
-        drop(account);
+        let save = {
+            let mut account = lock(&self.account);
+            account.jellyfin.retain(|s| s.id != id);
+            account.save_later()
+        };
+        save();
         self.sync_download_servers();
     }
 
@@ -978,31 +1018,49 @@ impl Plaivo {
     }
 
     pub fn settings(&self) -> Settings {
-        self.settings.lock().unwrap().clone()
+        lock(&self.settings).clone()
     }
 
     pub fn set_settings(&self, mut settings: Settings) {
-        let mut current = self.settings.lock().unwrap();
-        for (server, ids) in self.library_ids.lock().unwrap().iter() {
-            settings.sync_server_hidden(server, ids.iter().map(String::as_str));
+        for (server, sections) in lock(&self.sections).iter() {
+            settings.sync_server_hidden(server, sections.iter().map(|s| s.id.as_str()));
         }
-        settings.save();
         apply_log_level(&settings);
         let auto_remove = settings.auto_remove_watched;
-        let changed = std::mem::replace(&mut *current, settings).auto_remove_watched != auto_remove;
-        drop(current);
-        if changed {
+        let (save, previous) = {
+            let mut current = lock(&self.settings);
+            (
+                settings.save_later(),
+                std::mem::replace(&mut *current, settings),
+            )
+        };
+        save();
+        if previous.auto_remove_watched != auto_remove {
             self.with_downloads(|d| d.set_auto_remove_watched(auto_remove));
         }
     }
 
-    pub fn arrange_libraries(
-        &self,
-        mut sections: Vec<Section>,
-        order: Vec<String>,
-    ) -> Vec<Section> {
-        sections.sort_by_cached_key(|s| rank_in(&order, &s.id));
-        sections
+    pub fn library_layout(&self, settings: Settings, sections: Vec<Section>) -> LibraryLayout {
+        let (servers, signed_in) = {
+            let account = lock(&self.account);
+            (account.all_servers(), account.token.is_some())
+        };
+        let groups = |all| {
+            settings
+                .sections_in_order(&servers, &sections, all)
+                .into_iter()
+                .map(|(srv, rows)| ServerSections {
+                    server: srv.id.clone(),
+                    name: srv.name.clone(),
+                    sections: rows.into_iter().cloned().collect(),
+                })
+                .collect()
+        };
+        LibraryLayout {
+            home: settings.home_id(&servers, signed_in).map(str::to_owned),
+            shown: groups(false),
+            all: groups(true),
+        }
     }
 
     pub fn up_next_in(
@@ -1012,12 +1070,11 @@ impl Plaivo {
         credits_ms: Option<u64>,
         anchor_ms: Option<u64>,
     ) -> Option<UpNext> {
-        let s = |ms: u64| ms as f64 / 1000.0;
-        let mut anchor = anchor_ms.map(s);
-        let left_s = self.settings.lock().unwrap().up_next_in(
-            s(time_ms),
-            s(duration_ms),
-            credits_ms.map(s),
+        let mut anchor = anchor_ms.map(secs);
+        let left_s = lock(&self.settings).up_next_in(
+            secs(time_ms),
+            secs(duration_ms),
+            credits_ms.map(secs),
             &mut anchor,
         )?;
         Some(UpNext {
@@ -1031,11 +1088,11 @@ impl Plaivo {
     }
 
     pub fn has_servers(&self) -> bool {
-        self.account.lock().unwrap().has_servers()
+        lock(&self.account).has_servers()
     }
 
     pub fn servers(&self) -> Vec<ServerInfo> {
-        let account = self.account.lock().unwrap();
+        let account = lock(&self.account);
         account
             .servers
             .iter()
@@ -1050,26 +1107,31 @@ impl Plaivo {
     }
 
     pub fn offline_servers(&self) -> Vec<ServerInfo> {
-        self.offline.lock().unwrap().clone()
+        lock(&self.offline).clone()
     }
 
     pub fn refresh_servers(&self) -> R<Vec<ServerInfo>> {
-        let Some(token) = self.account.lock().unwrap().token.clone() else {
+        let Some(token) = lock(&self.account).token.clone() else {
             return Ok(self.servers());
         };
-        let unidentified = self.account.lock().unwrap().plex_id.is_empty();
+        let unidentified = lock(&self.account).plex_id.is_empty();
         if unidentified && let Some(user) = self.plex_user() {
-            let mut account = self.account.lock().unwrap();
-            if account.token.as_ref() == Some(&token) {
-                let mut settings = self.settings.lock().unwrap();
-                account.set_plex_id(&user.id, &mut settings);
-                account.save();
-                settings.save();
+            let saves = {
+                let mut account = lock(&self.account);
+                let mut settings = lock(&self.settings);
+                (account.token.as_ref() == Some(&token)).then(|| {
+                    account.set_plex_id(&user.id, &mut settings);
+                    (account.save_later(), settings.save_later())
+                })
+            };
+            if let Some((save_account, save_settings)) = saves {
+                save_account();
+                save_settings();
             }
         }
         let resources = self.client.servers(&token)?;
-        let previous = self.account.lock().unwrap().servers.clone();
-        let settings = self.settings.lock().unwrap().clone();
+        let previous = lock(&self.account).servers.clone();
+        let settings = lock(&self.settings).clone();
         let (skipped, resources): (Vec<_>, Vec<_>) = resources
             .into_iter()
             .partition(|r| settings.server_hidden(&r.client_identifier));
@@ -1118,18 +1180,20 @@ impl Plaivo {
                 .chain(kept)
                 .collect()
         });
-        *self.offline.lock().unwrap() = offline;
-        let mut account = self.account.lock().unwrap();
-        account.servers = connected;
-        account.save();
-        drop(account);
+        *lock(&self.offline) = offline;
+        let save = {
+            let mut account = lock(&self.account);
+            account.servers = connected;
+            account.save_later()
+        };
+        save();
         self.sync_download_servers();
         Ok(self.servers())
     }
 
     pub fn home(&self, server_id: String, cached: bool) -> R<Home> {
         let ctx = self.ctx(cached);
-        let settings = self.settings.lock().unwrap().clone();
+        let settings = lock(&self.settings).clone();
         let mut servers = self.active_servers();
         servers.sort_by_key(|s| s.id != server_id);
         let results: Vec<Result<Vec<LibraryHub>, String>> = std::thread::scope(|s| {
@@ -1179,8 +1243,8 @@ impl Plaivo {
     }
 
     pub fn refresh_continue(&self, server_id: String, cached: bool) {
-        if self.settings.lock().unwrap().server_hidden(&server_id) {
-            self.continuing.lock().unwrap().remove(&server_id);
+        if lock(&self.settings).server_hidden(&server_id) {
+            lock(&self.continuing).remove(&server_id);
             return;
         }
         let Ok(srv) = self.server(&server_id) else {
@@ -1188,22 +1252,22 @@ impl Plaivo {
         };
         match srv.continue_watching(&self.ctx(cached)) {
             Ok(mut hub) => {
-                let settings = self.settings.lock().unwrap();
+                let settings = lock(&self.settings);
                 hub.metadata
                     .retain(|it| !settings.item_hidden(&server_id, it));
                 drop(settings);
-                self.continuing.lock().unwrap().insert(server_id, hub);
+                lock(&self.continuing).insert(server_id, hub);
             }
             Err(_) if !cached && plex::is_down(&server_id) => {
-                self.continuing.lock().unwrap().remove(&server_id);
+                lock(&self.continuing).remove(&server_id);
             }
             Err(_) => {}
         }
     }
 
     pub fn continue_row(&self, home_id: String) -> Option<Row> {
-        let servers = self.account.lock().unwrap().all_servers();
-        let continuing = self.continuing.lock().unwrap();
+        let servers = lock(&self.account).all_servers();
+        let continuing = lock(&self.continuing);
         let none = Hub::default();
         let prefs = self.card_prefs();
         let row = plex::continue_row(
@@ -1272,11 +1336,11 @@ impl Plaivo {
     }
 
     pub fn libraries(&self, cached: bool) -> Vec<Section> {
-        let servers = self.account.lock().unwrap().all_servers();
+        let servers = lock(&self.account).all_servers();
         let ctx = self.ctx(cached);
         let disk = Ctx::new(self.client.clone(), Source::Cache);
-        let hidden = self.settings.lock().unwrap().hidden_servers.clone();
-        let sections: Vec<Section> = std::thread::scope(|s| {
+        let hidden = lock(&self.settings).hidden_servers.clone();
+        let fetched: Vec<(String, Vec<Section>)> = std::thread::scope(|s| {
             let jobs: Vec<_> = servers
                 .iter()
                 .map(|srv| {
@@ -1291,42 +1355,45 @@ impl Plaivo {
                 .collect();
             jobs.into_iter()
                 .filter_map(|(srv, job)| {
-                    Some((
-                        srv,
-                        job.join()
-                            .ok()?
-                            .inspect_err(|e| log::warn!("sections for {}: {e}", srv.name))
-                            .ok()?,
-                    ))
-                })
-                .flat_map(|(srv, dirs)| {
-                    dirs.into_iter().map(|d| Section {
+                    let dirs = job
+                        .join()
+                        .ok()?
+                        .inspect_err(|e| log::warn!("sections for {}: {e}", srv.name))
+                        .ok()?;
+                    let sections = dirs.into_iter().map(|d| Section {
                         id: library_key(&srv.id, &d.key),
                         server: srv.id.clone(),
                         server_name: srv.name.clone(),
                         movies: d.kind == ItemKind::Movie,
                         key: d.key,
                         title: d.title,
-                    })
+                    });
+                    Some((srv.id.clone(), sections.collect()))
                 })
                 .collect()
         });
-        let mut settings = self.settings.lock().unwrap();
-        let mut known = self.library_ids.lock().unwrap();
-        let mut changed = false;
-        for srv in &servers {
-            let ids: Vec<String> = sections
+        let sections: Vec<Section> = {
+            let mut known = lock(&self.sections);
+            known.retain(|id, _| servers.iter().any(|s| s.id == *id));
+            known.extend(fetched);
+            servers
                 .iter()
-                .filter(|x| x.server == srv.id)
-                .map(|x| x.id.clone())
-                .collect();
-            changed |= settings.sync_server_hidden(&srv.id, ids.iter().map(String::as_str));
-            if !ids.is_empty() {
-                known.insert(srv.id.clone(), ids);
+                .filter_map(|s| known.get(&s.id))
+                .flatten()
+                .cloned()
+                .collect()
+        };
+        let save = {
+            let mut settings = lock(&self.settings);
+            let mut changed = false;
+            for srv in &servers {
+                let ids = sections.iter().filter(|x| x.server == srv.id);
+                changed |= settings.sync_server_hidden(&srv.id, ids.map(|x| x.id.as_str()));
             }
-        }
-        if changed {
-            settings.save();
+            changed.then(|| settings.save_later())
+        };
+        if let Some(save) = save {
+            save();
         }
         sections
     }
@@ -1341,7 +1408,7 @@ impl Plaivo {
     ) -> R<LibraryPage> {
         let srv = self.server(&server_id)?;
         let (prefs, list) = {
-            let s = self.settings.lock().unwrap();
+            let s = lock(&self.settings);
             (s.card_prefs(), s.view_mode == ViewMode::List)
         };
         let ctx = Ctx::new(self.client.clone(), Source::Live);
@@ -1397,7 +1464,7 @@ impl Plaivo {
                 season: false,
                 can_rate: false,
                 can_download: false,
-                signed_in: self.account.lock().unwrap().token.is_some(),
+                signed_in: lock(&self.account).token.is_some(),
                 watchlisted: None,
                 continue_watching: false,
             },
@@ -1442,7 +1509,7 @@ impl Plaivo {
                     value,
                 })
                 .collect(),
-            cast: cast_members(&srv, it.cast()),
+            cast: self.full_cast(&srv, &it),
             extras: it
                 .extras()
                 .iter()
@@ -1594,10 +1661,10 @@ impl Plaivo {
     pub fn related(&self, server_id: String, key: String) -> R<Related> {
         let srv = self.server(&server_id)?;
         let it = srv.detail(&self.ctx(true), &key)?;
-        let (hubs, cast) = srv.detail_rows(&self.ctx(false), &it)?;
+        let (hubs, show_cast) = srv.detail_rows(&self.ctx(false), &it)?;
         Ok(Related {
             rows: rows(&srv, &hubs, &self.card_prefs()),
-            show_cast: cast_members(&srv, &cast),
+            cast: (!show_cast.is_empty()).then(|| merged_cast(&srv, it.cast(), &show_cast)),
         })
     }
 
@@ -1616,13 +1683,10 @@ impl Plaivo {
             season: false,
             can_rate: srv.can_rate(),
             can_download: self.downloads.get().is_some(),
-            signed_in: self.account.lock().unwrap().token.is_some(),
+            signed_in: lock(&self.account).token.is_some(),
             watchlisted: it.known_watchlisted(&server_id).or(Some(watchlisted)),
             continue_watching: srv.can_remove_next_up()
-                && self
-                    .continuing
-                    .lock()
-                    .unwrap()
+                && lock(&self.continuing)
                     .get(&server_id)
                     .is_some_and(|h| h.metadata.iter().any(|m| m.rating_key == key)),
         };
@@ -1640,11 +1704,12 @@ impl Plaivo {
                 })
                 .collect(),
             file_info: menu::file_info(&it),
+            watch_together: menu::in_library(&it, ctx.local),
         })
     }
 
     pub fn on_watchlist(&self, server_id: String, key: String) -> bool {
-        let token = self.account.lock().unwrap().token.clone();
+        let token = lock(&self.account).token.clone();
         let item = self
             .server(&server_id)
             .ok()
@@ -1668,10 +1733,7 @@ impl Plaivo {
             Action::ClearProgress => srv.remove_from_continue_watching(&self.client, &key)?,
             Action::AddToWatchlist | Action::RemoveFromWatchlist => {
                 let on = action == Action::AddToWatchlist;
-                let token = self
-                    .account
-                    .lock()
-                    .unwrap()
+                let token = lock(&self.account)
                     .token
                     .clone()
                     .ok_or("Sign in to Plex to use the watchlist")?;
@@ -1730,7 +1792,7 @@ impl Plaivo {
                 })
                 .collect()
         });
-        let home = self.settings.lock().unwrap().home_server.clone();
+        let home = lock(&self.settings).home_server.clone();
         let prefs = self.card_prefs();
         plaivo_core::search::rank(query, &home, local, Vec::new())
             .into_iter()
@@ -1780,15 +1842,12 @@ impl Plaivo {
             .and_then(|m| m.part.first())
             .ok_or("This item has no playable media")?;
         let media = &it.media[0];
-        let quality_kbps = self
-            .settings
-            .lock()
-            .unwrap()
-            .quality_for(&library_key(&srv.id, &it.library_section_id));
-        let local = self.settings.lock().unwrap().languages();
-        let token = self.account.lock().unwrap().token.clone();
+        let quality_kbps =
+            lock(&self.settings).quality_for(&library_key(&srv.id, &it.library_section_id));
+        let local = lock(&self.settings).languages();
+        let token = lock(&self.account).token.clone();
         let languages = prefs::for_server(&self.client, &srv, token.as_deref(), &local);
-        let rules = self.settings.lock().unwrap().language_rules.clone();
+        let rules = lock(&self.settings).language_rules.clone();
         let rule = prefs::language_rule(&srv.id, &it, &rules);
         let picks = match tracks {
             Some(t) => Picks {
@@ -1866,14 +1925,14 @@ impl Plaivo {
     }
 
     pub fn account_languages(&self) -> R<Option<LanguagePrefs>> {
-        let account = self.account.lock().unwrap();
+        let account = lock(&self.account);
         let (token, jellyfin) = (account.token.clone(), account.jellyfin.clone());
         drop(account);
         Ok(prefs::account(&self.client, token.as_deref(), &jellyfin)?)
     }
 
     pub fn set_account_languages(&self, languages: LanguagePrefs) -> R<()> {
-        let account = self.account.lock().unwrap();
+        let account = lock(&self.account);
         let (token, jellyfin) = (account.token.clone(), account.jellyfin.clone());
         drop(account);
         Ok(prefs::save(
@@ -2009,7 +2068,7 @@ impl Plaivo {
             return;
         }
         self.sync_download_servers();
-        let auto_remove = self.settings.lock().unwrap().auto_remove_watched;
+        let auto_remove = lock(&self.settings).auto_remove_watched;
         self.with_downloads(|d| d.set_auto_remove_watched(auto_remove));
     }
 
@@ -2019,24 +2078,27 @@ impl Plaivo {
         };
         d.snapshot()
             .into_iter()
-            .map(|e| Download {
-                state: match e.state {
-                    State::Queued => DownloadState::Queued,
-                    State::Downloading => DownloadState::Downloading,
-                    State::Paused => DownloadState::Paused,
-                    State::Failed => DownloadState::Failed,
-                    State::Done => DownloadState::Done,
+            .map(
+                |plaivo_core::downloads::Listed { entry: e, can_run }| Download {
+                    state: match e.state {
+                        State::Queued => DownloadState::Queued,
+                        State::Downloading => DownloadState::Downloading,
+                        State::Paused => DownloadState::Paused,
+                        State::Failed => DownloadState::Failed,
+                        State::Done => DownloadState::Done,
+                    },
+                    server: e.server,
+                    key: e.key,
+                    kind: e.kind,
+                    title: e.title,
+                    subtitle: e.subtitle,
+                    bytes: e.bytes,
+                    total: e.total,
+                    error: e.error,
+                    watched: e.watched,
+                    can_run,
                 },
-                server: e.server,
-                key: e.key,
-                kind: e.kind,
-                title: e.title,
-                subtitle: e.subtitle,
-                bytes: e.bytes,
-                total: e.total,
-                error: e.error,
-                watched: e.watched,
-            })
+            )
             .collect()
     }
 
@@ -2135,20 +2197,83 @@ pub fn grid_columns(width: f32, card: f32, gap: f32) -> i32 {
     plaivo_core::grid_columns(width, card, gap)
 }
 
+fn secs(ms: u64) -> f64 {
+    ms as f64 / 1000.0
+}
+
 #[uniffi::export]
 pub fn seek_cancels_auto_skip(marker: SkipMarker, position_ms: u64) -> bool {
-    let s = |ms: u64| ms as f64 / 1000.0;
     plaivo_core::settings::seek_cancels_auto_skip(
-        s(position_ms),
-        s(marker.start_ms),
-        s(marker.end_ms),
-        s(marker.auto_at_ms),
+        secs(position_ms),
+        secs(marker.start_ms),
+        secs(marker.end_ms),
+        secs(marker.auto_at_ms),
     )
 }
 
 #[uniffi::export]
-pub fn merge_cast(own: Vec<CastMember>, show: Vec<CastMember>) -> Vec<CastMember> {
-    detail::merge_cast(&own, &show, |p| p.name.as_str())
+pub fn skip_button_shown(position_ms: u64, start_ms: u64, end_ms: u64) -> bool {
+    plaivo_core::settings::skip_button_shown(secs(position_ms), secs(start_ms), secs(end_ms))
+}
+
+#[uniffi::export]
+pub fn auto_skip_notice_shown(
+    position_ms: u64,
+    notice_at_ms: u64,
+    auto_at_ms: u64,
+    end_ms: u64,
+) -> bool {
+    plaivo_core::settings::auto_skip_notice_shown(
+        secs(position_ms),
+        secs(notice_at_ms),
+        secs(auto_at_ms),
+        secs(end_ms),
+    )
+}
+
+#[uniffi::export]
+pub fn auto_skip_due(position_ms: u64, auto_at_ms: u64, end_ms: u64) -> bool {
+    plaivo_core::settings::auto_skip_due(secs(position_ms), secs(auto_at_ms), secs(end_ms))
+}
+
+#[uniffi::export]
+pub fn fmt_bitrate(kbps: u64) -> String {
+    plex::fmt_bitrate(kbps)
+}
+
+#[uniffi::export]
+pub fn quality_label(kbps: u32, original: Option<String>) -> String {
+    plex::quality_label(kbps, original.as_deref())
+}
+
+#[uniffi::export]
+pub fn playback_speeds() -> Vec<f64> {
+    plex::SPEEDS.to_vec()
+}
+
+#[uniffi::export]
+pub fn speed_label(speed: f64) -> String {
+    plex::speed_label(speed)
+}
+
+#[uniffi::export]
+pub fn channel_layout(channels: u32) -> String {
+    plex::channel_layout(channels)
+}
+
+#[uniffi::export]
+pub fn service_label(service: Service) -> String {
+    service.name().into()
+}
+
+#[uniffi::export]
+pub fn tracker_status_label(status: Status) -> String {
+    status.label().into()
+}
+
+#[uniffi::export]
+pub fn sign_in_failure_label(failure: SignInFailure) -> String {
+    failure.message()
 }
 
 #[uniffi::export]
@@ -2411,7 +2536,7 @@ fn apply_log_level(settings: &Settings) {
 impl Plaivo {
     fn add_jellyfin(&self, srv: Server) {
         log::info!("jellyfin: signed in to {} as {}", srv.name, srv.user);
-        let mut account = self.account.lock().unwrap();
+        let mut account = lock(&self.account);
         let (c, token, jellyfin, added) = (
             self.client.clone(),
             account.token.clone(),
@@ -2419,8 +2544,9 @@ impl Plaivo {
             srv.clone(),
         );
         account.add_jellyfin(srv);
-        account.save();
+        let save = account.save_later();
         drop(account);
+        save();
         self.sync_download_servers();
         std::thread::spawn(move || {
             if let Err(e) = prefs::share_with_new_server(&c, token.as_deref(), &jellyfin, &added) {
@@ -2441,7 +2567,7 @@ impl Plaivo {
             None
         };
         if state == PlayState::Stopped {
-            self.tracked.lock().unwrap().remove(&id);
+            lock(&self.tracked).remove(&id);
         }
         if let Some(media) = media {
             self.trackers
@@ -2449,8 +2575,19 @@ impl Plaivo {
         }
     }
 
+    fn full_cast(&self, srv: &Server, it: &Item) -> Vec<CastMember> {
+        let show_key = &it.grandparent_rating_key;
+        let show = (it.kind == ItemKind::Episode && !show_key.is_empty())
+            .then(|| srv.detail(&self.ctx(true), show_key).ok())
+            .flatten();
+        match show {
+            Some(show) => merged_cast(srv, it.cast(), show.cast()),
+            None => cast_members(srv, it.cast()),
+        }
+    }
+
     fn tracked_media(&self, id: &ItemKey) -> Option<Media> {
-        let (mut media, show) = self.tracked.lock().unwrap().get(id)?.clone();
+        let (mut media, show) = lock(&self.tracked).get(id)?.clone();
         if let Some(show) = show {
             media.show_ids = self
                 .server(&id.0)
@@ -2460,7 +2597,7 @@ impl Plaivo {
                         .show_ids(&self.client, &srv, self.downloads.get(), &show)
                 })
                 .unwrap_or_default();
-            if let Some(entry) = self.tracked.lock().unwrap().get_mut(id) {
+            if let Some(entry) = lock(&self.tracked).get_mut(id) {
                 *entry = (media.clone(), None);
             }
         }
@@ -2468,7 +2605,7 @@ impl Plaivo {
     }
 
     fn sync_download_servers(&self) {
-        let servers = self.account.lock().unwrap().all_servers();
+        let servers = lock(&self.account).all_servers();
         self.with_downloads(|d| d.set_servers(&servers));
     }
 
@@ -2495,14 +2632,14 @@ impl Plaivo {
                 stream: i as u32,
             })
             .collect();
-        let languages = self.settings.lock().unwrap().languages();
+        let languages = lock(&self.settings).languages();
         let file = local
             .file
             .file_name()
             .map_or_default(|f| f.to_string_lossy().into_owned());
         log::info!("playing {key} from the downloaded file");
         let (rules, quality_kbps) = {
-            let s = self.settings.lock().unwrap();
+            let s = lock(&self.settings);
             let library = library_key(server, &it.library_section_id);
             (s.language_rules.clone(), s.quality_for(&library))
         };
@@ -2537,7 +2674,7 @@ impl Plaivo {
     ) -> Playback {
         let (title, subtitle) = it.card_text();
         let start_ms = it.resume_ms().unwrap_or(0);
-        let settings = self.settings.lock().unwrap();
+        let settings = lock(&self.settings);
         let markers = it
             .marker
             .iter()
@@ -2562,10 +2699,7 @@ impl Plaivo {
         if let Some(m) = Media::for_item(it) {
             let show = (!m.movie && !it.grandparent_rating_key.is_empty())
                 .then(|| it.grandparent_rating_key.clone());
-            self.tracked
-                .lock()
-                .unwrap()
-                .insert((server.to_owned(), it.rating_key.clone()), (m, show));
+            lock(&self.tracked).insert((server.to_owned(), it.rating_key.clone()), (m, show));
         }
         let media = it.media.first();
         Playback {
@@ -2616,7 +2750,7 @@ impl Plaivo {
     }
 
     fn server(&self, id: &str) -> R<Server> {
-        let account = self.account.lock().unwrap();
+        let account = lock(&self.account);
         if id == DISCOVER_ID {
             return Ok(self.client.discover(
                 account
@@ -2768,7 +2902,7 @@ mod tests {
 
     #[test]
     fn show_ids_fall_back_once_then_track_until_stopped_and_sign_out_forgets() {
-        use super::{Media, Plaivo, PlayState};
+        use super::{Media, Plaivo, PlayState, lock};
         let dir = std::env::temp_dir().join(format!("plaivo-ffi-shows-{}", std::process::id()));
         let core = Plaivo::new(
             dir.join("config").display().to_string(),
@@ -2780,41 +2914,36 @@ mod tests {
             episode: Some(2),
             ..Default::default()
         };
-        core.tracked
-            .lock()
-            .unwrap()
-            .insert(id.clone(), (episode.clone(), Some("show".into())));
+        lock(&core.tracked).insert(id.clone(), (episode.clone(), Some("show".into())));
         assert_eq!(core.tracked_media(&id), Some(episode.clone()));
-        assert_eq!(core.tracked.lock().unwrap().get(&id).unwrap().1, None);
+        assert_eq!(lock(&core.tracked).get(&id).unwrap().1, None);
         core.scrobble("nowhere", "1", PlayState::Stopped, 0, 1000);
-        assert!(core.tracked.lock().unwrap().is_empty());
-        core.tracked.lock().unwrap().insert(id, (episode, None));
-        core.account.lock().unwrap().token = Some("t".into());
-        core.settings.lock().unwrap().home_server = "p1".into();
+        assert!(lock(&core.tracked).is_empty());
+        lock(&core.tracked).insert(id, (episode, None));
+        lock(&core.account).token = Some("t".into());
+        lock(&core.settings).home_server = "p1".into();
         let sam = super::PlexUser {
             id: "a1b2".into(),
             name: "Sam".into(),
             thumb: None,
         };
-        *core.plex_user.lock().unwrap() = Some(("t".into(), sam.clone()));
+        *lock(&core.plex_user) = Some(("t".into(), sam.clone()));
         assert_eq!(core.plex_user(), Some(sam));
         core.sign_out();
         assert!(core.plex_user().is_none());
         assert!(
             !core.signed_in()
                 && core.settings().home_server.is_empty()
-                && core.tracked.lock().unwrap().is_empty()
+                && lock(&core.tracked).is_empty()
         );
-        core.account
-            .lock()
-            .unwrap()
+        lock(&core.account)
             .jellyfin
             .push(plaivo_core::plex::Server {
                 id: "j1".into(),
                 backend: plaivo_core::plex::Backend::Jellyfin,
                 ..Default::default()
             });
-        core.settings.lock().unwrap().home_server = "j1".into();
+        lock(&core.settings).home_server = "j1".into();
         core.sign_out();
         assert_eq!(core.settings().home_server, "j1");
         let _ = std::fs::remove_dir_all(dir);
@@ -2822,14 +2951,14 @@ mod tests {
 
     #[test]
     fn discover_needs_a_plex_sign_in() {
-        use super::{DISCOVER_ID, Plaivo};
+        use super::{DISCOVER_ID, Plaivo, lock};
         let dir = std::env::temp_dir().join(format!("plaivo-ffi-discover-{}", std::process::id()));
         let core = Plaivo::new(
             dir.join("config").display().to_string(),
             dir.join("cache").display().to_string(),
         );
         assert!(core.server(DISCOVER_ID).is_err());
-        core.account.lock().unwrap().token = Some("t".into());
+        lock(&core.account).token = Some("t".into());
         let discover = core.server(DISCOVER_ID).unwrap();
         assert_eq!(
             (discover.id.as_str(), discover.token.as_str()),
@@ -2841,22 +2970,61 @@ mod tests {
 
     #[test]
     fn set_settings_hides_and_unhides_an_unlisted_server() {
-        use super::{Plaivo, hide_server};
+        use super::{Plaivo, Section, hide_server, lock};
         let dir = std::env::temp_dir().join(format!("plaivo-ffi-hide-{}", std::process::id()));
         let core = Plaivo::new(
             dir.join("config").display().to_string(),
             dir.join("cache").display().to_string(),
         );
-        core.library_ids
-            .lock()
-            .unwrap()
-            .insert("listed".into(), vec!["listed/1".into()]);
+        lock(&core.sections).insert(
+            "listed".into(),
+            vec![Section {
+                id: "listed/1".into(),
+                server: "listed".into(),
+                server_name: String::new(),
+                key: "1".into(),
+                title: String::new(),
+                movies: true,
+            }],
+        );
         core.set_settings(hide_server(core.settings(), "off".into(), true));
         assert!(core.settings().server_hidden("off"));
         core.set_settings(hide_server(core.settings(), "listed".into(), true));
         assert!(core.settings().library_hidden("listed/1"));
         core.set_settings(hide_server(core.settings(), "off".into(), false));
         assert!(!core.settings().server_hidden("off") && core.settings().server_hidden("listed"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn libraries_keep_an_unreachable_servers_last_sections() {
+        use super::{Plaivo, Section, lock};
+        let dir = std::env::temp_dir().join(format!("plaivo-ffi-sections-{}", std::process::id()));
+        let core = Plaivo::new(
+            dir.join("config").display().to_string(),
+            dir.join("cache").display().to_string(),
+        );
+        lock(&core.account).servers.push(plaivo_core::plex::Server {
+            id: "p1".into(),
+            uri: "http://127.0.0.1:9".into(),
+            ..Default::default()
+        });
+        let section = |server: &str| Section {
+            id: format!("{server}/1"),
+            server: server.into(),
+            server_name: String::new(),
+            key: "1".into(),
+            title: String::new(),
+            movies: true,
+        };
+        lock(&core.sections).insert("p1".into(), vec![section("p1")]);
+        lock(&core.sections).insert("gone".into(), vec![section("gone")]);
+        let listed = core.libraries(false);
+        assert_eq!(
+            listed.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["p1/1"]
+        );
+        assert!(!lock(&core.sections).contains_key("gone"));
         let _ = std::fs::remove_dir_all(dir);
     }
 

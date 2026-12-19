@@ -37,8 +37,8 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,8 +74,9 @@ fun PhoneHome(
     noServer: String,
     retry: Retry,
     addServer: (() -> Unit)?,
-    refresh: Int,
-    layout: Any?,
+    home: HomeRows,
+    key: HomeKey,
+    user: PlexUser?,
     open: (MediaCard) -> Unit,
     openRow: (String, MediaRow) -> Unit,
     onRefresh: () -> Unit,
@@ -85,11 +86,11 @@ fun PhoneHome(
     onConnections: () -> Unit,
     onSignOut: () -> Unit,
 ) {
-    var refreshing by remember { mutableStateOf(false) }
-    val home = rememberHomeRows(server, serversLoaded, refresh, layout) { refreshing = false }
+    LoadHome(home, server, serversLoaded, key)
+    var pulledAt by remember(home) { mutableIntStateOf(-1) }
+    val refreshing = pulledAt == home.loads
     val rows = home.rows
     val hero = home.hero
-    val user by produceState<PlexUser?>(null) { value = io { core.plexUser() } }
     val message =
         when {
             server == null -> if (serversLoaded) noServer else "Loading…"
@@ -98,7 +99,7 @@ fun PhoneHome(
         }
     val failed = if (server == null) serversLoaded else rows.isEmpty() && home.error != null
     val pull = {
-        refreshing = true
+        pulledAt = home.loads
         if (failed) retry.run() else onRefresh()
     }
     val state = rememberPullToRefreshState()
@@ -240,9 +241,9 @@ private fun Hero(cards: List<MediaCard>, open: (MediaCard) -> Unit, modifier: Mo
             )
         }
     Box(modifier) {
-        HorizontalPager(pager, Modifier.fillMaxSize(), key = { "${cards[it].server}/${cards[it].key}" }) { page ->
+        HorizontalPager(pager, Modifier.fillMaxSize(), key = { cards[it].id }) { page ->
             val card = cards[page]
-            HeroPage(card, scrim, { open(card) }) { play(card) }
+            HeroPage(card, scrim, { open(card) }) { play(card.server, card.key) }
         }
         if (cards.size > 1) Dots(cards.size, pager, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
     }

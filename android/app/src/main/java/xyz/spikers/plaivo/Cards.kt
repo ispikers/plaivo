@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,10 +31,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,44 +44,58 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
-import androidx.tv.material3.Card
-import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import uniffi.plaivo_ffi.Card as MediaCard
+import uniffi.plaivo_ffi.Download
 import uniffi.plaivo_ffi.ItemKind
 
 private val cardShape = RoundedCornerShape(8.dp)
 
-val LocalCardMenu = staticCompositionLocalOf<((MediaCard) -> Unit)?> { null }
+val LocalCardMenu = staticCompositionLocalOf<((MenuTarget) -> Unit)?> { null }
 
-val LocalPlay = staticCompositionLocalOf<(MediaCard) -> Unit> { {} }
+val LocalPlay = staticCompositionLocalOf<(server: String, key: String) -> Unit> { { _, _ -> } }
+
+val MediaCard.id
+    get() = "$server/$key"
+
+val Download.id
+    get() = "$server/$key"
+
+private val dimScrim = Color.Black.copy(alpha = 0.3f)
+
+private fun tileRatio(wide: Boolean) = if (wide) 16f / 9f else 2f / 3f
+
+@Composable
+@ReadOnlyComposable
+private fun tileWidth(wide: Boolean) = (if (wide) Dims.wide else Dims.poster) * LocalCardScale.current
 
 @Composable
 fun MediaTile(
-    card: MediaCard,
+    card: MediaCard?,
     wide: Boolean,
     modifier: Modifier = Modifier,
-    dim: Boolean = false,
+    dim: () -> Boolean = { false },
     onFocus: () -> Unit = {},
     onClick: () -> Unit,
 ) {
     val menu = LocalCardMenu.current
-    val ratio = if (wide) 16f / 9f else 2f / 3f
+    val onLongClick = card?.let { c -> menu?.let { { it(c.menuTarget) } } }
+    val ratio = tileRatio(wide)
     val source = if (LocalTouch.current) remember { MutableInteractionSource() } else null
     Column(
         modifier
-            .width((if (wide) Dims.wide else Dims.poster) * LocalCardScale.current)
+            .width(tileWidth(wide))
             .then(
                 if (source == null) Modifier
                 else
                     Modifier.combinedClickable(
                         interactionSource = source,
                         indication = null,
-                        onLongClick = menu?.let { { it(card) } },
+                        onLongClick = onLongClick,
                         onClick = onClick,
                     )
             )
@@ -91,24 +108,18 @@ fun MediaTile(
                     .background(Palette.surface)
                     .indication(source, ripple())
             ) {
-                TileArt(card, dim)
+                if (card != null) TileArt(card, dim)
             }
         else
-            Card(
+            PosterSurface(
                 onClick = onClick,
-                onLongClick = menu?.let { { it(card) } },
                 modifier = Modifier.fillMaxWidth().aspectRatio(ratio).onFocusChanged { if (it.isFocused) onFocus() },
-                shape = CardDefaults.shape(cardShape),
-                colors = CardDefaults.colors(containerColor = Palette.surface, focusedContainerColor = Palette.surface),
-                scale = CardDefaults.scale(focusedScale = 1f),
-                border =
-                    CardDefaults.border(focusedBorder = Border(BorderStroke(2.5.dp, Palette.text), shape = cardShape)),
-                glow = CardDefaults.glow(),
+                onLongClick = onLongClick,
             ) {
-                TileArt(card, dim)
+                if (card != null) TileArt(card, dim)
             }
         Text(
-            card.title,
+            card?.title.orEmpty(),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             fontSize = 12.sp,
@@ -116,7 +127,13 @@ fun MediaTile(
             color = Palette.text,
             modifier = Modifier.padding(top = 6.dp),
         )
-        Text(card.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp, color = Palette.muted)
+        Text(
+            card?.subtitle.orEmpty(),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            fontSize = 11.sp,
+            color = Palette.muted,
+        )
     }
 }
 
@@ -130,7 +147,7 @@ private fun kindGlyph(kind: ItemKind) =
     }
 
 @Composable
-private fun TileArt(card: MediaCard, dim: Boolean) {
+private fun TileArt(card: MediaCard, dim: () -> Boolean) {
     Box(Modifier.fillMaxSize()) {
         var failed by remember(card.image) { mutableStateOf(false) }
         if (card.image == null || failed)
@@ -140,9 +157,12 @@ private fun TileArt(card: MediaCard, dim: Boolean) {
             contentDescription = card.title,
             contentScale = ContentScale.Crop,
             onError = { failed = true },
-            modifier = Modifier.fillMaxSize(),
+            modifier =
+                Modifier.fillMaxSize().drawWithContent {
+                    drawContent()
+                    if (dim()) drawRect(dimScrim)
+                },
         )
-        if (dim) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
         if (card.progress > 0f && !card.watched) {
             Box(
                 Modifier.align(Alignment.BottomCenter)
@@ -188,41 +208,53 @@ private fun TileArt(card: MediaCard, dim: Boolean) {
 }
 
 @Composable
-fun SeeAll(wide: Boolean, dim: Boolean, onClick: () -> Unit) {
-    val ratio = if (wide) 16f / 9f else 2f / 3f
-    Column(Modifier.width((if (wide) Dims.wide else Dims.poster) * LocalCardScale.current)) {
+fun SeeAll(wide: Boolean, dim: () -> Boolean = { false }, onClick: () -> Unit) {
+    val ratio = tileRatio(wide)
+    Column(Modifier.width(tileWidth(wide))) {
         if (LocalTouch.current)
             Tap(onClick, Modifier.fillMaxWidth().aspectRatio(ratio), cardShape, Palette.surface, Palette.text) {
                 SeeAllLabel(dim)
             }
         else
-            Card(
-                onClick = onClick,
-                modifier = Modifier.fillMaxWidth().aspectRatio(ratio),
-                shape = CardDefaults.shape(cardShape),
-                colors =
-                    CardDefaults.colors(containerColor = Palette.surface, focusedContainerColor = Palette.tint(0.12f)),
-                scale = CardDefaults.scale(focusedScale = 1f),
-                border =
-                    CardDefaults.border(focusedBorder = Border(BorderStroke(2.5.dp, Palette.text), shape = cardShape)),
-                glow = CardDefaults.glow(),
-            ) {
+            PosterSurface(onClick, Modifier.fillMaxWidth().aspectRatio(ratio), focusedColor = Palette.tint(0.12f)) {
                 SeeAllLabel(dim)
             }
     }
 }
 
 @Composable
-private fun SeeAllLabel(dim: Boolean) {
+private fun SeeAllLabel(dim: () -> Boolean) {
     Column(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().graphicsLayer { alpha = if (dim()) 0.54f else 1f },
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        val tint = Palette.text.copy(alpha = if (dim) 0.54f else 1f)
-        GlyphIcon(Glyph.ChevronRight, 28.dp, tint)
-        Text("See all", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = tint)
+        GlyphIcon(Glyph.ChevronRight, 28.dp, Palette.text)
+        Text("See all", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
     }
+}
+
+@Composable
+internal fun PosterSurface(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    shape: Shape = cardShape,
+    focusedColor: Color = Palette.surface,
+    onLongClick: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        onLongClick = onLongClick,
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors =
+            ClickableSurfaceDefaults.colors(containerColor = Palette.surface, focusedContainerColor = focusedColor),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        border =
+            ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.5.dp, Palette.text), shape = shape)),
+        content = content,
+    )
 }
 
 @Composable

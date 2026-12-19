@@ -1,4 +1,4 @@
-use crate::{Plaivo, R};
+use crate::{Plaivo, R, lock};
 use plaivo_core::plex::{Ctx, DISCOVER_ID, ItemKind, Source, resolve_playable};
 use plaivo_core::settings::Settings;
 use plaivo_core::watch_together::{
@@ -258,22 +258,16 @@ pub fn valid_relay(url: String) -> bool {
 impl Plaivo {
     fn start_watch(&self, f: impl FnOnce(&WatchTogether)) -> R<()> {
         let plex = self.plex_user().map(|u| u.name);
-        let jellyfin = self
-            .account
-            .lock()
-            .unwrap()
-            .jellyfin
-            .first()
-            .map(|s| s.user.clone());
+        let jellyfin = lock(&self.account).jellyfin.first().map(|s| s.user.clone());
         let name = display_name(plex.iter().chain(&jellyfin).map(String::as_str));
-        let relay = self.settings.lock().unwrap().watch_relay.trim().to_owned();
+        let relay = lock(&self.settings).watch_relay.trim().to_owned();
         let relays = Relays::from_setting(&relay).ok_or("The custom relay address isn't valid")?;
         let listener = self
             .watch_listener
             .get()
             .cloned()
             .ok_or("Watch Together isn't ready")?;
-        let mut slot = self.watch.lock().unwrap();
+        let mut slot = lock(&self.watch);
         let mut replaced = None;
         if slot
             .as_ref()
@@ -288,7 +282,7 @@ impl Plaivo {
                 deliver(&*listener, &shared, u);
             })
             .map_err(|e| e.text().unwrap_or("Couldn't start Watch Together."))?;
-            slot = self.watch.lock().unwrap();
+            slot = lock(&self.watch);
             replaced = slot.replace(Session {
                 wt,
                 name,
@@ -305,13 +299,13 @@ impl Plaivo {
     }
 
     fn with_watch(&self, f: impl FnOnce(&WatchTogether)) -> bool {
-        let slot = self.watch.lock().unwrap();
+        let slot = lock(&self.watch);
         slot.as_ref().map(|s| f(&s.wt)).is_some()
     }
 
     fn watch_media(&self, epoch: i64) -> Option<Media> {
-        let state = self.watch.lock().unwrap().as_ref()?.state.clone();
-        let s = state.lock().unwrap();
+        let state = lock(&self.watch).as_ref()?.state.clone();
+        let s = lock(&state);
         s.room.as_ref().filter(|r| r.epoch == epoch)?;
         s.media.clone()
     }
@@ -321,14 +315,14 @@ fn deliver(listener: &dyn WatchListener, shared: &Mutex<PartyState>, update: Upd
     match update {
         Update::State(s) => {
             let view = view(&s);
-            *shared.lock().unwrap() = *s;
+            *lock(shared) = *s;
             listener.state(view);
         }
         Update::Event(e) => {
             if matches!(&e, Event::Failed(err) if err.room_gone()) {
                 listener.room_gone();
             }
-            let text = e.text(&shared.lock().unwrap());
+            let text = e.text(&lock(shared));
             if let Some(text) = text {
                 listener.notice(text);
             }

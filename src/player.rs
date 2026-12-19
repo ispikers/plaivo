@@ -6,9 +6,9 @@ use crate::plex::{
 };
 use crate::prefs::{self, LanguagePrefs, LanguageRule, TrackInfo};
 use crate::settings::{
-    CardPrefs, Scale, SkipMode, auto_skip_notice_at, library_key, seek_cancels_auto_skip,
+    CardPrefs, Scale, SkipMode, auto_skip_due, auto_skip_notice_at, auto_skip_notice_shown,
+    library_key, seek_cancels_auto_skip, skip_button_shown,
 };
-use crate::ui::settings::quality_label;
 use crate::ui::theme::{self, Icon};
 use crate::ui::widgets::Step;
 use crate::video_host::{self, Region};
@@ -127,8 +127,6 @@ impl TrackKind {
         }
     }
 }
-
-pub const SPEEDS: &[f64] = &[0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
 #[derive(Default)]
 pub struct SubSearch {
@@ -1048,7 +1046,7 @@ impl Plaivo {
             .player
             .skips
             .iter_mut()
-            .find(|s| s.auto && t >= s.at && t < s.end - 1.0)
+            .find(|s| s.auto && auto_skip_due(t, s.at, s.end))
         else {
             return;
         };
@@ -1372,8 +1370,8 @@ impl Plaivo {
         let t = self.player.time;
         let skipping = !self.watch_holds() || self.watch_controls();
         self.player.skips.iter().find_map(|s| match s.auto {
-            false => (t >= s.start && t < s.end - 1.0).then_some((s, None)),
-            true => (skipping && t >= s.notice && t < s.at && s.at < s.end - 1.0)
+            false => skip_button_shown(t, s.start, s.end).then_some((s, None)),
+            true => (skipping && auto_skip_notice_shown(t, s.notice, s.at, s.end))
                 .then_some((s, Some(s.at - t))),
         })
     }
@@ -1474,7 +1472,10 @@ impl Plaivo {
             .to_owned();
         let mode = match (&self.player.transcode, Quality::find(self.player.quality)) {
             _ if self.player.local => "Downloaded".into(),
-            (Some(_), Some(_)) => format!("Transcode · {}", quality_label(self.player.quality)),
+            (Some(_), Some(_)) => format!(
+                "Transcode · {}",
+                plex::quality_label(self.player.quality, None)
+            ),
             _ => "Direct play".into(),
         };
         let fps = get("container-fps")
@@ -2045,14 +2046,9 @@ impl Plaivo {
                         .unwrap_or_default()
                         .to_owned(),
                     codec_name(t.codec.as_deref().unwrap_or_default()),
-                    match t.channels {
-                        Some(1) => "Mono".into(),
-                        Some(2) => "Stereo".into(),
-                        Some(6) => "5.1".into(),
-                        Some(8) => "7.1".into(),
-                        Some(n) => format!("{n}ch"),
-                        None => String::new(),
-                    },
+                    t.channels
+                        .and_then(|n| u32::try_from(n).ok())
+                        .map_or_default(plex::channel_layout),
                     if t.forced {
                         "Forced".into()
                     } else {

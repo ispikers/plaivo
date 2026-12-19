@@ -178,9 +178,13 @@ fn until(what: impl Fn() -> bool) {
     }
 }
 
+fn entries(d: &Downloads) -> Vec<Entry> {
+    d.snapshot().into_iter().map(|l| l.entry).collect()
+}
+
 fn wait(d: &Downloads, what: impl Fn(&[Entry]) -> bool) -> Vec<Entry> {
-    until(|| what(&d.snapshot()));
-    d.snapshot()
+    until(|| what(&entries(d)));
+    entries(d)
 }
 
 fn episode(key: u32, full: bool) -> Value {
@@ -478,7 +482,7 @@ fn bulk_show_downloads_for_offline_use_then_removes() {
     assert_eq!(s.len(), 2, "re-adding a show skips downloaded episodes");
 
     d.remove("srv1", "101");
-    assert!(d.local("srv1", "101").is_none() && d.snapshot().len() == 1);
+    assert!(d.local("srv1", "101").is_none() && entries(&d).len() == 1);
     until(|| {
         !root.join("srv1").join("101").exists()
             && d.image("srv1", "/library/metadata/101/thumb/1").is_none()
@@ -534,7 +538,7 @@ fn pause_resume_and_remove_the_active_download() {
         s.len() == 2 && s[1].state == State::Downloading && s[1].bytes > 0
     });
     d.remove("srv1", "102");
-    assert_eq!(d.snapshot().len(), 1);
+    assert_eq!(entries(&d).len(), 1);
     until(|| d.inner.lock().entries.len() == 1 && !root.join("srv1").join("102").exists());
     assert!(
         root.join("srv1").join("100").join(ITEM).exists(),
@@ -559,7 +563,7 @@ fn changed_server_file_restarts_the_partial_download() {
     std::fs::create_dir_all(root.join("srv1").join("101")).unwrap();
     std::fs::write(part(&root, "101"), vec![9u8; 1000]).unwrap();
     let d = engine(&root, plenty);
-    assert_eq!(d.snapshot()[0].bytes, 1000);
+    assert_eq!(entries(&d)[0].bytes, 1000);
     d.enqueue(&srv, &ep("101"));
     let s = wait(&d, |s| s[0].state == State::Done);
     assert_eq!(s[0].source, "/library/parts/101/file.mkv");
@@ -656,7 +660,7 @@ fn free_space_check_fails_gracefully() {
         &ep("5"),
     );
     d.enqueue(&srv, &ep(""));
-    assert_eq!(d.snapshot().len(), 1, "empty ids are ignored");
+    assert_eq!(entries(&d).len(), 1, "empty ids are ignored");
     drop(d);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -687,7 +691,7 @@ fn queue_and_offline_progress_persist() {
         d.record_progress("srv1", "6", PlayState::Stopped, 30, 100, false);
     }
     let d = engine(&root, plenty);
-    let s = d.snapshot();
+    let s = entries(&d);
     assert_eq!(s.len(), 1);
     assert_eq!(
         (
@@ -718,7 +722,7 @@ fn queue_and_offline_progress_persist() {
     std::fs::write(part(&crashed, "5"), [0u8; 42]).unwrap();
     let d = engine(&crashed, plenty);
     assert_eq!(
-        d.snapshot()
+        entries(&d)
             .iter()
             .map(|e| (e.state, e.bytes))
             .collect::<Vec<_>>(),
@@ -787,7 +791,7 @@ fn unreadable_queue_is_kept_and_rebuilt() {
     seed_show(&root);
     std::fs::write(root.join(QUEUE), b"{ not json").unwrap();
     let d = engine(&root, plenty);
-    let s = d.snapshot();
+    let s = entries(&d);
     assert_eq!(
         s.iter()
             .map(|e| (e.key.as_str(), e.state, e.bytes, e.parents.len()))
@@ -984,7 +988,7 @@ fn auto_remove_watched_and_replay_when_reachable() {
     d.record_progress("srv1", "101", PlayState::Playing, 900, 1000, false);
     std::thread::sleep(PRUNE_DELAY + Duration::from_millis(300));
     assert_eq!(
-        d.snapshot().len(),
+        entries(&d).len(),
         2,
         "playing past the threshold is not a stop"
     );
@@ -1173,10 +1177,11 @@ fn removed_servers_stop_downloading_and_empty_keys_never_purge_the_server() {
     assert!(d.inner.lock().servers.is_empty());
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(
-        d.snapshot()[0].state,
+        entries(&d)[0].state,
         State::Queued,
         "a queue without its server stays put"
     );
+    assert!(!d.snapshot()[0].can_run, "it waits for its server");
     d.set_servers(std::slice::from_ref(&srv));
     wait(&d, |s| s[0].state == State::Done);
 
@@ -1251,7 +1256,7 @@ fn pausing_during_a_metadata_request_sticks() {
     d.pause("srv1", "101");
     released.store(2, Ordering::SeqCst);
     until(|| d.inner.lock().active.is_none());
-    let s = d.snapshot();
+    let s = entries(&d);
     assert_eq!(
         (s[0].state, s[0].error.as_str()),
         (State::Paused, ""),

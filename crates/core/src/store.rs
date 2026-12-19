@@ -119,11 +119,7 @@ impl Writes {
         }
     }
 
-    pub fn later<T: Serialize + Send + 'static>(
-        &'static self,
-        path: PathBuf,
-        value: T,
-    ) -> impl FnOnce() + Send + 'static {
+    pub fn later<T: Serialize + Send>(&self, path: PathBuf, value: T) -> impl FnOnce() + Send {
         let ticket = self.issued.fetch_add(1, Ordering::SeqCst) + 1;
         move || {
             self.write(ticket, &path, &value);

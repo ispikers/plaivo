@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Plaivo"
-include(":app")
+include(":app", ":baselineprofile")

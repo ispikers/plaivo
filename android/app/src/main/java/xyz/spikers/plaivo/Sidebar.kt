@@ -20,13 +20,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
@@ -35,13 +31,17 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import uniffi.plaivo_ffi.Section
+import uniffi.plaivo_ffi.ServerSections
 
 sealed interface Screen {
     data object Home : Screen
@@ -56,7 +56,7 @@ sealed interface Screen {
 
     data object Settings : Screen
 
-    data object AddServer : Screen
+    data class AddServer(val fromContent: Boolean) : Screen
 
     data class Browse(val library: Section) : Screen
 }
@@ -67,29 +67,33 @@ private const val SIDEBAR_ANIM_MS = 180
 fun Sidebar(
     pinned: Boolean,
     screen: Screen,
-    libraries: List<Section>,
+    libraries: List<ServerSections>,
     watchlist: Boolean,
     focus: FocusRequester,
+    focused: MutableState<Boolean>,
     onTogglePin: () -> Unit,
     onNavigate: (Screen) -> Unit,
-    onFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val expanded = pinned || focused
-    val width by
+    val expanded = pinned || focused.value
+    val width =
         animateDpAsState(
             if (expanded) Dims.sidebar else Dims.sidebarCompact,
             tween(SIDEBAR_ANIM_MS, easing = EaseOutQuart),
             label = "sidebar",
         )
-    val labelAlpha by
+    val labelState =
         animateFloatAsState(if (expanded) 1f else 0f, tween(SIDEBAR_ANIM_MS, easing = EaseOutQuart), label = "labels")
-    val groups = remember(libraries) { libraries.groupBy { it.serverName } }
+    val labelAlpha = { labelState.value }
+    val open = (screen as? Screen.Browse)?.library?.id
     fun Modifier.selectedFocus(selected: Boolean) = if (selected) focusRequester(focus) else this
     Column(
         modifier
-            .width(width)
+            .layout { measurable, constraints ->
+                val w = constraints.constrainWidth(width.value.roundToPx())
+                val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+                layout(w, placeable.height) { placeable.place(0, 0) }
+            }
             .fillMaxHeight()
             .shadow(if (expanded && !pinned) 24.dp else 0.dp)
             .background(Palette.bg)
@@ -97,11 +101,8 @@ fun Sidebar(
                 drawLine(Palette.outline, Offset(size.width - 0.5f, 0f), Offset(size.width - 0.5f, size.height), 1f)
             }
             .padding(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 10.dp)
-            .onFocusChanged {
-                focused = it.hasFocus
-                onFocusChanged(it.hasFocus)
-            }
-            .focusProperties { onEnter = { runCatching { focus.requestFocus() } } }
+            .onFocusChanged { focused.value = it.hasFocus }
+            .focusProperties { onEnter = { focus.requestFocus() } }
             .focusGroup(),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -155,14 +156,17 @@ fun Sidebar(
                 fontWeight = FontWeight.SemiBold,
                 color = Palette.muted,
                 softWrap = false,
-                modifier = Modifier.align(Alignment.BottomStart).padding(start = 11.dp, bottom = 5.dp).alpha(labelAlpha),
+                modifier =
+                    Modifier.align(Alignment.BottomStart).padding(start = 11.dp, bottom = 5.dp).graphicsLayer {
+                        alpha = labelAlpha()
+                    },
             )
             Box(
                 Modifier.align(Alignment.BottomStart)
                     .padding(start = 11.dp, bottom = 10.dp)
                     .width(20.dp)
                     .height(1.dp)
-                    .alpha(1f - labelAlpha)
+                    .graphicsLayer { alpha = 1f - labelAlpha() }
                     .background(Palette.outline)
             )
         }
@@ -170,25 +174,25 @@ fun Sidebar(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            groups.forEach { (server, libs) ->
-                if (groups.size > 1) {
+            libraries.forEach { group ->
+                if (libraries.size > 1) {
                     Box(
                         Modifier.fillMaxWidth().height(24.dp).padding(start = 12.dp, bottom = 3.dp),
                         contentAlignment = Alignment.BottomStart,
                     ) {
                         Text(
-                            server,
+                            group.name,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Palette.muted,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.alpha(labelAlpha),
+                            modifier = Modifier.graphicsLayer { alpha = labelAlpha() },
                         )
                     }
                 }
-                libs.forEach { lib ->
-                    val selected = screen == Screen.Browse(lib)
+                group.sections.forEach { lib ->
+                    val selected = lib.id == open
                     NavItem(
                         if (lib.movies) Glyph.Movie else Glyph.Tv,
                         lib.title,
@@ -203,10 +207,10 @@ fun Sidebar(
         NavItem(
             Glyph.Add,
             "Add Library",
-            screen == Screen.AddServer,
+            screen is Screen.AddServer,
             labelAlpha,
-            { onNavigate(Screen.AddServer) },
-            Modifier.selectedFocus(screen == Screen.AddServer),
+            { onNavigate(Screen.AddServer(fromContent = false)) },
+            Modifier.selectedFocus(screen is Screen.AddServer),
         )
         NavItem(
             Glyph.Settings,
@@ -224,7 +228,7 @@ private fun NavItem(
     glyph: Glyph,
     label: String,
     selected: Boolean,
-    labelAlpha: Float,
+    labelAlpha: () -> Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -246,7 +250,7 @@ private fun NavItem(
             GlyphIcon(glyph, 18.dp, if (selected) Palette.text else Palette.muted)
             Text(
                 label,
-                modifier = Modifier.width(LABEL_WIDTH).alpha(labelAlpha),
+                modifier = Modifier.width(LABEL_WIDTH).graphicsLayer { alpha = labelAlpha() },
                 fontSize = 13.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (selected) Palette.text else Palette.muted,

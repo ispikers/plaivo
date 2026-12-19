@@ -3,6 +3,8 @@
 package xyz.spikers.plaivo
 
 import android.app.UiModeManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
@@ -25,6 +27,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -65,11 +68,16 @@ import uniffi.plaivo_ffi.TrackInfo
 import uniffi.plaivo_ffi.TrackRequest
 import uniffi.plaivo_ffi.WatchCommand
 import uniffi.plaivo_ffi.WatchFeed
+import uniffi.plaivo_ffi.autoSkipDue
+import uniffi.plaivo_ffi.channelLayout
+import uniffi.plaivo_ffi.fmtBitrate
 import uniffi.plaivo_ffi.nextScale
 import uniffi.plaivo_ffi.pickTracks
+import uniffi.plaivo_ffi.playbackSpeeds
 import uniffi.plaivo_ffi.scaleLabel
 import uniffi.plaivo_ffi.seekCancelsAutoSkip
 import uniffi.plaivo_ffi.setPlaybackQuality
+import uniffi.plaivo_ffi.settingSteps
 
 val Scale.label
     get() = scaleLabel(this)
@@ -90,10 +98,10 @@ val Scale.resize
             Scale.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
         }
 
-private const val UP_NEXT_LEAD_MS = 30_000L
 private const val WATCH_FEED_MS = 500L
 private const val WATCH_SEEK_MS = 2000L
 private const val SUBTITLE_TAG = "plaivo-sub-"
+private val COUNTDOWN_MAX_MS = settingSteps().countdown.max.toLong() * 1000
 private val INTERRUPTIONS =
     setOf(
         Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS,
@@ -104,12 +112,8 @@ private val reports = Dispatchers.IO.limitedParallelism(1)
 var stopReport: Job? = null
     private set
 
-val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
-
-fun fmtSpeed(s: Float) = if (s == 1f) "Normal" else "${s.toString().removeSuffix(".0")}×"
-
 data class TrackChoice(
-    val group: Tracks.Group?,
+    val group: Tracks.Group,
     val index: Int,
     val label: String,
     val detail: String,
@@ -142,6 +146,7 @@ class PlayerActivity : ComponentActivity() {
         private set
 
     val qualities by lazy { core.qualities() }
+    val speeds by lazy { playbackSpeeds().map { it.toFloat() } }
     val prefs: Settings = core.settings()
     val ass = assHandler(prefs)
     var upNextCancelled by mutableStateOf(false)
@@ -158,6 +163,7 @@ class PlayerActivity : ComponentActivity() {
     private var queueShow: String? = null
     private var fellBack = false
     private var loading: Job? = null
+    private var lastReport: Job? = null
     private var ended: Playback? = null
     private val audioCodecs by lazy {
         val dolby =
@@ -192,9 +198,9 @@ class PlayerActivity : ComponentActivity() {
                 hide(WindowInsetsCompat.Type.systemBars())
             }
         }
-        val server = intent.getStringExtra("server") ?: return finish()
-        val key = intent.getStringExtra("key") ?: return finish()
-        version = intent.getIntExtra("version", 0)
+        val server = intent.getStringExtra(EXTRA_SERVER) ?: return finish()
+        val key = intent.getStringExtra(EXTRA_KEY) ?: return finish()
+        version = intent.getIntExtra(EXTRA_VERSION, 0)
         quality = prefs.quality.toInt()
         scale = prefs.scale
         val renderers =
@@ -290,11 +296,13 @@ class PlayerActivity : ComponentActivity() {
             }
         )
         setContent { CompositionLocalProvider(LocalTouch provides touch) { PlaivoTheme { PlayerScreen(this) } } }
-        play(server, key, if (intent.getBooleanExtra("fromStart", false)) 0L else null)
+        play(server, key, if (intent.getBooleanExtra(EXTRA_FROM_START, false)) 0L else null)
         lifecycleScope.launch {
-            while (true) {
-                delay(10_000.milliseconds)
-                if (exo.isPlaying) report(PlayState.PLAYING)
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    delay(10_000.milliseconds)
+                    if (exo.isPlaying && lastReport?.isActive != true) report(PlayState.PLAYING)
+                }
             }
         }
     }
@@ -486,8 +494,13 @@ class PlayerActivity : ComponentActivity() {
         exo.trackSelectionParameters = params.build()
     }
 
+    fun queueIndex(): Int {
+        val key = playback?.key ?: return -1
+        return queue.indexOfFirst { it.key == key }
+    }
+
     fun neighbor(step: Int): MediaCard? {
-        val i = queue.indexOfFirst { it.key == playback?.key }
+        val i = queueIndex()
         return if (i < 0) null else queue.getOrNull(i + step)
     }
 
@@ -516,13 +529,12 @@ class PlayerActivity : ComponentActivity() {
     fun upNextIn(positionMs: Long, durationMs: Long): Double? {
         val p = playback ?: return null
         if (watching() || upNextCancelled || advancing || durationMs <= 0) return null
-        if (SleepTimer.mode == Sleep.EpisodeEnd) return null
+        if (SleepTimer.mode == Sleep.EpisodeEnd || neighbor(1) == null) return null
         val credits = p.markers.firstOrNull { it.kind == MarkerKind.CREDITS }?.startMs
-        if (positionMs < minOf(credits?.toLong() ?: durationMs, durationMs - UP_NEXT_LEAD_MS)) {
+        if (positionMs < minOf(credits?.toLong() ?: durationMs, durationMs - COUNTDOWN_MAX_MS)) {
             upNextAnchor = null
             return null
         }
-        if (neighbor(1) == null) return null
         val next = core.upNextIn(positionMs.coerceAtLeast(0).toULong(), durationMs.toULong(), credits, upNextAnchor)
         upNextAnchor = next?.anchorMs
         return next?.leftS
@@ -532,7 +544,7 @@ class PlayerActivity : ComponentActivity() {
         val markers = playback?.markers?.takeIf { !watching() } ?: return null
         val i =
             markers.indexOfFirst {
-                it.mode == SkipMode.AUTO && positionMs >= it.autoAtMs.toLong() && positionMs < it.endMs.toLong() - 1000
+                it.mode == SkipMode.AUTO && autoSkipDue(positionMs.toULong(), it.autoAtMs, it.endMs)
             }
         if (i < 0 || i in autoSkipped) return null
         autoSkipped.add(i)
@@ -624,7 +636,7 @@ class PlayerActivity : ComponentActivity() {
             is WatchCommand.Seek -> exo.seekTo(c.positionMs)
             is WatchCommand.SetRate -> {
                 exo.setPlaybackSpeed(c.rate.toFloat())
-                if (c.rate.toFloat() in SPEEDS) speed = c.rate.toFloat()
+                if (c.rate.toFloat() in speeds) speed = c.rate.toFloat()
             }
         }
         feedWatch(force = true)
@@ -661,7 +673,7 @@ class PlayerActivity : ComponentActivity() {
                                     codecName(
                                         f.sampleMimeType.takeIf { it != MimeTypes.APPLICATION_MEDIA3_CUES } ?: f.codecs
                                     ),
-                                    channelLayout(f.channelCount).takeIf { type == C.TRACK_TYPE_AUDIO },
+                                    if (type == C.TRACK_TYPE_AUDIO) channels(f.channelCount) else null,
                                     "Forced".takeIf { f.selectionFlags and C.SELECTION_FLAG_FORCED != 0 },
                                 )
                                 .filter { it.isNotEmpty() }
@@ -671,7 +683,7 @@ class PlayerActivity : ComponentActivity() {
             }
 
     private fun TrackChoice.info(): TrackInfo {
-        val f = group!!.getTrackFormat(index)
+        val f = group.getTrackFormat(index)
         return TrackInfo(
             f.language ?: "",
             f.selectionFlags and C.SELECTION_FLAG_FORCED != 0,
@@ -686,17 +698,17 @@ class PlayerActivity : ComponentActivity() {
         val params = exo.trackSelectionParameters.buildUpon()
         pick.audio
             ?.let { audio[it.toInt()] }
-            ?.let { params.setOverrideForType(TrackSelectionOverride(it.group!!.mediaTrackGroup, it.index)) }
+            ?.let { params.setOverrideForType(TrackSelectionOverride(it.group.mediaTrackGroup, it.index)) }
         val sub = pick.text?.let { text[it.toInt()] }
         params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, sub == null)
-        sub?.let { params.setOverrideForType(TrackSelectionOverride(it.group!!.mediaTrackGroup, it.index)) }
+        sub?.let { params.setOverrideForType(TrackSelectionOverride(it.group.mediaTrackGroup, it.index)) }
         exo.trackSelectionParameters = params.build()
     }
 
     fun select(type: Int, choice: TrackChoice?) {
         manualTracks = true
         val params = exo.trackSelectionParameters.buildUpon()
-        if (choice?.group == null) {
+        if (choice == null) {
             params.setTrackTypeDisabled(type, true)
         } else {
             params
@@ -725,7 +737,7 @@ class PlayerActivity : ComponentActivity() {
                 "Playback" to if (p.transcodeSession != null) "Transcode · ${p.transcodeLabel}" else "Direct play",
                 "File" to p.file,
                 "Container" to
-                    join(p.container.uppercase(), if (p.bitrateKbps > 0uL) fmtBitrate(p.bitrateKbps.toLong()) else ""),
+                    join(p.container.uppercase(), if (p.bitrateKbps > 0uL) fmtBitrate(p.bitrateKbps) else ""),
                 "Video" to
                     join(
                         codecName(v?.sampleMimeType),
@@ -733,14 +745,14 @@ class PlayerActivity : ComponentActivity() {
                         v?.frameRate
                             ?.takeIf { it > 0 }
                             ?.let { "${"%.3f".format(it).trimEnd('0').trimEnd('.', ',')} fps" } ?: "",
-                        v?.bitrate?.takeIf { it > 0 }?.let { fmtBitrate(it / 1000L) } ?: "",
+                        v?.bitrate?.takeIf { it > 0 }?.let { fmtBitrate((it / 1000).toULong()) } ?: "",
                     ),
                 "Color" to color,
                 "Decoder" to videoDecoder,
                 "Audio" to
                     join(
                         codecName(a?.sampleMimeType),
-                        channelLayout(a?.channelCount ?: 0),
+                        channels(a?.channelCount ?: 0),
                         a?.sampleRate?.takeIf { it > 0 }?.let { "${it / 1000.0} kHz" } ?: "",
                     ),
                 "Subtitles" to
@@ -805,7 +817,8 @@ class PlayerActivity : ComponentActivity() {
         val p = playback ?: return
         if (p === ended) return
         val time = exo.currentPosition.coerceAtLeast(0).toULong()
-        background.launch(reports) { core.report(p.server, p.key, state, time, p.durationMs, p.transcodeSession) }
+        lastReport =
+            background.launch(reports) { core.report(p.server, p.key, state, time, p.durationMs, p.transcodeSession) }
     }
 
     private fun mediaItem(p: Playback): MediaItem {
@@ -836,21 +849,25 @@ class PlayerActivity : ComponentActivity() {
             .setMediaMetadata(MediaMetadata.Builder().setTitle(p.title).setSubtitle(p.subtitle).build())
             .build()
     }
+
+    companion object {
+        private const val EXTRA_SERVER = "server"
+        private const val EXTRA_KEY = "key"
+        private const val EXTRA_FROM_START = "fromStart"
+        private const val EXTRA_VERSION = "version"
+
+        fun intent(context: Context, server: String, key: String, fromStart: Boolean = false, version: Int = 0) =
+            Intent(context, PlayerActivity::class.java)
+                .putExtra(EXTRA_SERVER, server)
+                .putExtra(EXTRA_KEY, key)
+                .putExtra(EXTRA_FROM_START, fromStart)
+                .putExtra(EXTRA_VERSION, version)
+    }
 }
 
 private fun join(vararg parts: String) = parts.filter { it.isNotEmpty() }.joinToString(" · ")
 
-fun fmtBitrate(kbps: Long) = if (kbps >= 1000) "%.1f Mbps".format(kbps / 1000.0) else "$kbps kbps"
-
-private fun channelLayout(n: Int) =
-    when (n) {
-        0 -> ""
-        1 -> "Mono"
-        2 -> "Stereo"
-        6 -> "5.1"
-        8 -> "7.1"
-        else -> "$n ch"
-    }
+private fun channels(n: Int) = n.takeIf { it > 0 }?.let { channelLayout(it.toUInt()) }.orEmpty()
 
 private fun codecName(mime: String?): String =
     when (mime?.substringAfter('/')?.lowercase()) {
