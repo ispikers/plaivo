@@ -1,5 +1,8 @@
+#[cfg(target_os = "macos")]
 use crate::ui::input;
-use gpui::{App, Menu, MenuItem, OsAction, SystemMenuType, actions};
+use gpui::actions;
+#[cfg(target_os = "macos")]
+use gpui::{App, Menu, MenuItem, OsAction, SystemMenuType};
 
 actions!(
     plaivo,
@@ -15,6 +18,7 @@ actions!(
     ]
 );
 
+#[cfg(target_os = "macos")]
 pub fn install(cx: &mut App) {
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());

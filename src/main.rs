@@ -41,9 +41,8 @@ fn main() {
         .with_assets(ui::theme::Assets)
         .run(move |cx: &mut App| {
             keymap::install(cx);
-            if cfg!(target_os = "macos") {
-                menu::install(cx);
-            }
+            #[cfg(target_os = "macos")]
+            menu::install(cx);
             let (bounds, display_id) = placement::restore(placement::load().as_ref(), cx);
             let options = WindowOptions {
                 window_bounds: Some(bounds),
