@@ -33,11 +33,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -343,7 +341,7 @@ private fun Info(card: MediaCard?, modifier: Modifier) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun Rails(
     rows: List<MediaRow>,
@@ -365,10 +363,11 @@ internal fun Rails(
             onFocusTaken()
         }
     }
+    val (trackRow, restoreRow) = keepFocus(rows.map { it.id }, restoreFrom = enterFromSide)
     CompositionLocalProvider(LocalBringIntoViewSpec provides keepScroll) {
         LazyColumn(
             state = list,
-            modifier = modifier,
+            modifier = modifier.then(restoreRow),
             contentPadding = PaddingValues(top = 12.dp, bottom = 400.dp),
             userScrollEnabled = false,
         ) {
@@ -403,10 +402,11 @@ internal fun Rails(
                                 modifier = Modifier.alignByBaseline(),
                             )
                     }
-                    val tracked = keepFocus(row.cards.map { "${it.server}/${it.key}" })
+                    val (tracked, restore) =
+                        keepFocus(row.cards.map { "${it.server}/${it.key}" }, restoreFrom = enterAcross)
                     CompositionLocalProvider(LocalBringIntoViewSpec provides centerFocused) {
                         LazyRow(
-                            modifier = Modifier.fillMaxWidth().focusRestorer(),
+                            modifier = Modifier.fillMaxWidth().trackRow(row.id, index).then(restore),
                             contentPadding = PaddingValues(horizontal = Dims.edge, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(LocalAppearance.current.gap),
                         ) {

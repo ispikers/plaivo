@@ -113,7 +113,7 @@ fun DownloadsScreen(play: (MediaCard) -> Unit) {
     val servers = remember { core.servers().map { it.id }.toSet() }
     val keys = queue.map { "q/${it.server}/${it.key}" } + library.map { "${it.server}/${it.key}" }
     val header = remember { FocusRequester() }
-    val tracked = keepFocus(keys, header)
+    val (tracked) = keepFocus(keys, header)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val gap = LocalAppearance.current.gap
         val scale = LocalCardScale.current

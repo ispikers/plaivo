@@ -607,8 +607,7 @@ fun PlayerScreen(player: PlayerActivity) {
                                 }
                             }
                         Text(
-                            listOfNotNull("Ends at $endsText".takeIf { duration > 0 }, sleeps)
-                                .joinToString(" · "),
+                            listOfNotNull("Ends at $endsText".takeIf { duration > 0 }, sleeps).joinToString(" · "),
                             fontSize = 13.sp,
                             color = white.copy(alpha = 0.7f),
                             maxLines = 1,

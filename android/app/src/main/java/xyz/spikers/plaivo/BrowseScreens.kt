@@ -100,6 +100,7 @@ import uniffi.plaivo_ffi.librarySorts
 private const val PAGE = 120uL
 private const val SEARCH_DEBOUNCE_MS = 500L
 private val TOUCH_POSTER = 150.dp
+private const val GRID_HEADER = "header"
 
 @Composable
 private fun PosterGrid(
@@ -115,18 +116,31 @@ private fun PosterGrid(
     if (LocalTouch.current) return TouchPosterGrid(cards, play, header, onNearEnd, refreshing, onRefresh, state)
     val first = remember { FocusRequester() }
     if (focusFirst) LaunchedEffect(cards.isNotEmpty()) { if (cards.isNotEmpty()) runCatching { first.requestFocus() } }
+    val (tracked, restore) =
+        keepFocus(listOf(GRID_HEADER) + cards.map { "${it.server}/${it.key}" }, restoreFrom = enterFromSide)
     LazyVerticalGrid(
         columns = GridCells.FixedSize(Dims.poster * LocalCardScale.current + LocalAppearance.current.gap),
         state = state,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().then(restore),
         contentPadding = PaddingValues(start = Dims.edge - 7.dp, end = Dims.edge - 7.dp, top = 28.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        item(span = { GridItemSpan(maxLineSpan) }) { Box(Modifier.padding(start = 7.dp)) { header() } }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Box(Modifier.padding(start = 7.dp).tracked(GRID_HEADER, 0)) { header() }
+        }
         itemsIndexed(cards, key = { _, c -> "${c.server}/${c.key}" }) { i, card ->
             if (i >= cards.size - 30) LaunchedEffect(cards.size) { onNearEnd() }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                MediaTile(card, wide = false, if (i == 0) Modifier.focusRequester(first) else Modifier) { play(card) }
+                MediaTile(
+                    card,
+                    wide = false,
+                    (if (i == 0) Modifier.focusRequester(first) else Modifier).tracked(
+                        "${card.server}/${card.key}",
+                        i + 1,
+                    ),
+                ) {
+                    play(card)
+                }
             }
         }
     }

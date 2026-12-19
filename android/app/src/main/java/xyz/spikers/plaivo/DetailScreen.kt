@@ -42,14 +42,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -418,27 +416,32 @@ fun DetailScreen(
         }
         if (cast.isNotEmpty())
             item(key = "cast") {
-                Shelf("Cast", edge) {
-                    items(cast) { p ->
+                Shelf("Cast", edge, cast.indices.map { "cast/$it" }) { tracked ->
+                    itemsIndexed(cast) { i, p ->
                         CastCard(
                             p,
                             if (p.id.isEmpty()) null
                             else {
                                 { openPerson(carried?.server ?: d.server, p.id, p.name) }
                             },
+                            Modifier.tracked("cast/$i", i),
                         )
                     }
                 }
             }
         if (d.extras.isNotEmpty())
             item(key = "extras") {
-                Shelf("Trailers & Extras", edge) {
-                    items(d.extras, key = { it.key }) { MediaTile(it, wide = true) { play(it) } }
+                Shelf("Trailers & Extras", edge, d.extras.map { it.key }) { tracked ->
+                    itemsIndexed(d.extras, key = { _, e -> e.key }) { i, e ->
+                        MediaTile(e, wide = true, Modifier.tracked(e.key, i)) { play(e) }
+                    }
                 }
             }
         itemsIndexed(if (isPerson) d.rows else related?.rows.orEmpty(), key = { i, _ -> "related/$i" }) { _, row ->
-            Shelf(row.title, edge) {
-                items(row.cards, key = { "${it.server}/${it.key}" }) { MediaTile(it, wide = false) { open(it) } }
+            Shelf(row.title, edge, row.cards.map { "${it.server}/${it.key}" }) { tracked ->
+                itemsIndexed(row.cards, key = { _, c -> "${c.server}/${c.key}" }) { i, c ->
+                    MediaTile(c, wide = false, Modifier.tracked("${c.server}/${c.key}", i)) { open(c) }
+                }
                 if (row.more && row.key.isNotEmpty())
                     item(key = "see-all") { SeeAll(wide = false, dim = false) { openRow(row) } }
             }
@@ -795,22 +798,28 @@ private fun EpisodeRow(card: MediaCard, edge: Dp, onClick: () -> Unit) {
     )
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun Shelf(title: String, edge: Dp, content: LazyListScope.() -> Unit) {
+private fun Shelf(
+    title: String,
+    edge: Dp,
+    keys: List<String>,
+    content: LazyListScope.(tracked: Modifier.(String, Int) -> Modifier) -> Unit,
+) {
+    val (tracked, restore) = keepFocus(keys, restoreFrom = enterAcross)
     Column {
         Box(Modifier.padding(horizontal = edge)) { SectionTitle(title) }
         LazyRow(
-            modifier = Modifier.focusRestorer(),
+            modifier = restore,
             contentPadding = PaddingValues(horizontal = edge, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(LocalAppearance.current.gap),
-            content = content,
-        )
+        ) {
+            content(tracked)
+        }
     }
 }
 
 @Composable
-private fun CastCard(p: CastMember, onClick: (() -> Unit)?) {
+private fun CastCard(p: CastMember, onClick: (() -> Unit)?, modifier: Modifier) {
     val shape = RoundedCornerShape(8.dp)
     Column(Modifier.width(120.dp)) {
         val photo: @Composable BoxScope.() -> Unit = {
@@ -832,7 +841,7 @@ private fun CastCard(p: CastMember, onClick: (() -> Unit)?) {
         } else
             Surface(
                 onClick = onClick ?: {},
-                modifier = Modifier.size(120.dp),
+                modifier = modifier.size(120.dp),
                 shape = ClickableSurfaceDefaults.shape(shape),
                 colors =
                     ClickableSurfaceDefaults.colors(
