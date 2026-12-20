@@ -2,7 +2,7 @@
 members = [".", "crates/core", "crates/ffi", "crates/uniffi-bindgen", "xtask"]
 
 [workspace.package]
-version = "0.3.10"
+version = "0.3.11"
 edition = "2024"
 license = "MIT"
 publish = false
