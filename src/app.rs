@@ -37,7 +37,7 @@ const SPLASH_TIMEOUT: Duration = Duration::from_secs(10);
 const PROBE_WAIT: Duration = Duration::from_millis(1500);
 pub const IMAGE_FADE: Duration = Duration::from_millis(300);
 const FIRST_ROW_IMAGES: usize = 6;
-const TOAST_FOR: Duration = Duration::from_secs(5);
+const TOAST_FOR: Duration = Duration::from_secs(8);
 const LOCAL_IMAGE: &str = "#local";
 const HISTORY: usize = 25;
 
@@ -961,6 +961,12 @@ impl Plaivo {
             })
             .ok();
         }));
+        cx.notify();
+    }
+
+    pub fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
+        self.toast = None;
+        self.toast_task = None;
         cx.notify();
     }
 

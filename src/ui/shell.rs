@@ -92,7 +92,7 @@ impl Render for Root {
             let toast = app
                 .toast
                 .clone()
-                .map(|msg| app.render_toast(msg, lift).into_any_element());
+                .map(|msg| app.render_toast(msg, lift, cx).into_any_element());
             let picking = app.language_picker_open();
             (app.page, picking, app.focus.clone(), mini, overlays, toast)
         });
@@ -379,7 +379,12 @@ impl Plaivo {
         cx.notify();
     }
 
-    fn render_toast(&self, msg: SharedString, lift: f32) -> impl IntoElement {
+    fn render_toast(
+        &self,
+        msg: SharedString,
+        lift: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         div()
             .absolute()
             .bottom(px(24. + lift))
@@ -389,6 +394,10 @@ impl Plaivo {
             .justify_center()
             .child(
                 div()
+                    .id("toast")
+                    .occlude()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| this.dismiss_toast(cx)))
                     .max_w(px(560.))
                     .px(px(16.))
                     .py(px(12.))
