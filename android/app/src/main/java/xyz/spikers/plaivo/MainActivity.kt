@@ -1,7 +1,11 @@
 package xyz.spikers.plaivo
 
+import android.Manifest
 import android.app.UiModeManager
+import android.content.Context
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.widget.Toast
@@ -80,9 +84,13 @@ import uniffi.plaivo_ffi.discoverId
 
 class MainActivity : ComponentActivity() {
     private var resumes by mutableIntStateOf(0)
+    private var session by mutableIntStateOf(0)
+    private var localNetworkBlocked = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        localNetworkBlocked = localNetworkDenied()
+        if (localNetworkBlocked) requestPermissions(arrayOf(Manifest.permission.ACCESS_LOCAL_NETWORK), 0)
         val touch = getSystemService(UiModeManager::class.java).currentModeType != Configuration.UI_MODE_TYPE_TELEVISION
         if (touch) enableEdgeToEdge()
         setContent {
@@ -100,7 +108,6 @@ class MainActivity : ComponentActivity() {
                     }
                     Surface(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
                         var signedIn by remember { mutableStateOf(core.hasServers()) }
-                        var session by remember { mutableIntStateOf(0) }
                         var addingFirst by remember { mutableStateOf(false) }
                         val enter: () -> Unit = {
                             addingFirst = false
@@ -148,6 +155,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         DownloadService.unblock()
+        if (localNetworkBlocked && !localNetworkDenied()) {
+            localNetworkBlocked = false
+            session++
+        }
         lifecycleScope.launch {
             stopReport?.join()
             resumes++
@@ -158,6 +169,10 @@ class MainActivity : ComponentActivity() {
         startActivity(PlayerActivity.intent(this, server, key))
     }
 }
+
+private fun Context.localNetworkDenied() =
+    Build.VERSION.SDK_INT >= 37 &&
+        checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
 
 private val POLL = 2.seconds
 private val RETRY = 3.seconds
@@ -381,6 +396,8 @@ private fun Shell(
     val noServer =
         when {
             discoveryFailed -> "Couldn't load your Plex servers."
+            unreachable.isNotEmpty() && context.localNetworkDenied() ->
+                "Allow Nearby devices for Plaivo in Android settings to reach servers on your network."
             unreachable.size == 1 -> "Can't reach ${unreachable.single().name} right now."
             unreachable.isNotEmpty() -> "Can't reach any of your ${unreachable.size} servers right now."
             offline.isNotEmpty() -> "Your servers are hidden in Settings."
