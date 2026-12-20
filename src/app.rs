@@ -347,6 +347,7 @@ pub struct Plaivo {
     probe: Option<(Vec<Server>, usize, bool)>,
     probe_gen: u64,
     pub servers_loading: bool,
+    reload_after_discovery: bool,
     pub offline_servers: Vec<(String, String)>,
     pub servers_error: Option<SharedString>,
     pub hero: Vec<Card>,
@@ -668,6 +669,7 @@ impl Plaivo {
             probe: None,
             probe_gen: 0,
             servers_loading: false,
+            reload_after_discovery: false,
             offline_servers: Vec::new(),
             servers_error: None,
             hero: Vec::new(),
@@ -1658,6 +1660,7 @@ impl Plaivo {
 
     fn discovery_done(&mut self, list: Vec<Server>, error: Option<String>, cx: &mut Context<Self>) {
         self.servers_loading = false;
+        let reload = std::mem::take(&mut self.reload_after_discovery);
         if let Some(sp) = &mut self.splash {
             sp.probes_done = true;
         }
@@ -1669,6 +1672,9 @@ impl Plaivo {
             } else {
                 log::warn!("server discovery failed, keeping cached connections: {e}");
                 self.servers_error = Some(e.into());
+                if reload {
+                    self.reload_home(cx);
+                }
                 self.check_splash(cx);
             }
             return;
@@ -1678,7 +1684,10 @@ impl Plaivo {
         if list != self.account.servers {
             self.account.servers = list;
             self.save_account(cx);
+            self.home_ready &= !reload;
             self.set_servers(cx);
+        } else if reload {
+            self.reload_home(cx);
         }
         self.check_splash(cx);
     }
@@ -2028,6 +2037,14 @@ impl Plaivo {
     }
 
     pub fn refresh_home(&mut self, cx: &mut Context<Self>) {
+        if self.account.token.is_none() {
+            return self.reload_home(cx);
+        }
+        self.reload_after_discovery = true;
+        self.discover(cx);
+    }
+
+    fn reload_home(&mut self, cx: &mut Context<Self>) {
         self.load_sections(false, cx);
         self.load_home(cx);
     }
