@@ -299,18 +299,6 @@ fun CardMenu(card: MenuTarget, onDismiss: () -> Unit, onChanged: () -> Unit, onD
                         }
                     }
                 }
-                if (m?.watchTogether == true && (!Watch.inRoom || Watch.state?.host == true)) {
-                    SettingsRow(
-                        Glyph.Group,
-                        "Watch together",
-                        if (Watch.inRoom) "Plays it for everyone in the room" else "Starts a room and plays it there",
-                        mod(null),
-                        onClick = {
-                            Watch.share(card.server, card.key)
-                            onDismiss()
-                        },
-                    )
-                }
             }
             MenuPage.Versions ->
                 m?.versions?.forEachIndexed { i, version ->

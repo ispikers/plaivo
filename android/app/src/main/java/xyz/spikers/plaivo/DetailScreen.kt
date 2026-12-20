@@ -97,12 +97,14 @@ private const val FIRST_ROW = "related/0"
 private const val SUMMARY_LINES = 4
 
 private enum class HeroAction {
+    WatchTogether,
     Trailer,
     Watched,
     More;
 
     fun label(d: Detail) =
         when (this) {
+            WatchTogether -> "Watch together"
             Trailer -> "Play trailer"
             Watched -> if (d.watched) "Mark as unwatched" else "Mark as watched"
             More -> "More"
@@ -576,6 +578,7 @@ private fun RoundActions(
 ) {
     val play = LocalPlay.current
     val menu = LocalCardMenu.current
+    d.playKey?.let { k -> RoundAction(HeroAction.WatchTogether, Glyph.Group, d, onHint) { Watch.share(d.server, k) } }
     d.trailerKey?.let { t -> RoundAction(HeroAction.Trailer, Glyph.Movie, d, onHint) { play(d.server, t) } }
     if (d.canMarkWatched)
         RoundAction(

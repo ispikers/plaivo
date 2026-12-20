@@ -329,7 +329,6 @@ pub struct ItemMenu {
     pub stars: u8,
     pub versions: Vec<InfoLine>,
     pub file_info: Vec<FileInfoLine>,
-    pub watch_together: bool,
 }
 
 #[uniffi::export]
@@ -1705,7 +1704,6 @@ impl Plaivo {
                 })
                 .collect(),
             file_info: menu::file_info(&it),
-            watch_together: menu::in_library(&it, ctx.local),
         })
     }
 
