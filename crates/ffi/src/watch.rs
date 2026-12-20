@@ -2,9 +2,10 @@ use crate::{Plaivo, R, lock};
 use plaivo_core::plex::{Ctx, DISCOVER_ID, ItemKind, Source, resolve_playable};
 use plaivo_core::settings::Settings;
 use plaivo_core::watch_together::{
-    Connection, Control, Event, HOST_PICKS, Match, MatchState, Media, Participant, PartyState,
-    PlayerCommand, PlayerFeed, Relays, Update, WatchTogether, describe, display_name, find_copy,
-    format_code, match_for, mismatch_text, normalize_code, sync_label,
+    Connection, Event, HOST_PICKS, HOST_SETS_ROOM, Match, MatchState, Media, Participant,
+    PartyState, PlayerCommand, PlayerFeed, Relays, RoomSetting, Update, WatchTogether, describe,
+    display_name, find_copy, format_code, match_for, mismatch_text, normalize_code, on_off,
+    sync_label,
 };
 use std::sync::{Arc, Mutex};
 
@@ -34,6 +35,21 @@ pub struct WatchPeer {
     pub status: String,
 }
 
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq)]
+pub enum WatchRoomSetting {
+    Control,
+    Lock,
+}
+
+#[derive(uniffi::Record, Debug, PartialEq)]
+pub struct WatchSetting {
+    pub setting: WatchRoomSetting,
+    pub title: String,
+    pub detail: String,
+    pub on: bool,
+    pub value: String,
+}
+
 #[derive(uniffi::Record, Debug, PartialEq)]
 pub struct WatchState {
     pub connection: WatchConnection,
@@ -42,8 +58,8 @@ pub struct WatchState {
     pub epoch: i64,
     pub host: bool,
     pub can_control: bool,
-    pub everyone_controls: bool,
-    pub locked: bool,
+    pub settings: Vec<WatchSetting>,
+    pub settings_note: Option<String>,
     pub media: Option<String>,
     pub status: String,
     pub peers: Vec<WatchPeer>,
@@ -210,14 +226,12 @@ impl Plaivo {
         Ok(())
     }
 
-    pub fn watch_set_control(&self, everyone: bool) {
-        self.with_watch(|w| {
-            w.set_control(if everyone {
-                Control::Everyone
-            } else {
-                Control::Host
-            });
-        });
+    pub fn watch_set_room(&self, setting: WatchRoomSetting, on: bool) {
+        let setting = match setting {
+            WatchRoomSetting::Control => RoomSetting::Control,
+            WatchRoomSetting::Lock => RoomSetting::Lock,
+        };
+        self.with_watch(|w| w.set_room(setting, on));
     }
 
     pub fn watch_transfer_host(&self, peer_id: String) {
@@ -226,10 +240,6 @@ impl Plaivo {
 
     pub fn watch_kick(&self, peer_id: String) {
         self.with_watch(|w| w.kick(&peer_id));
-    }
-
-    pub fn watch_lock(&self, locked: bool) {
-        self.with_watch(|w| w.lock(locked));
     }
 
     pub fn watch_end(&self) {
@@ -367,8 +377,21 @@ fn view(s: &PartyState) -> WatchState {
         epoch: room.map_or(0, |r| r.epoch),
         host: s.is_host(),
         can_control: s.can_control(),
-        everyone_controls: room.is_some_and(|r| r.control == Control::Everyone),
-        locked: room.is_some_and(|r| r.locked),
+        settings: s
+            .room_settings()
+            .into_iter()
+            .map(|(setting, on)| WatchSetting {
+                setting: match setting {
+                    RoomSetting::Control => WatchRoomSetting::Control,
+                    RoomSetting::Lock => WatchRoomSetting::Lock,
+                },
+                title: setting.title().into(),
+                detail: setting.detail().into(),
+                on,
+                value: on_off(on).into(),
+            })
+            .collect(),
+        settings_note: (!s.is_host()).then(|| HOST_SETS_ROOM.into()),
         media: s.media.as_ref().map(Media::display_title),
         status,
         peers: room.map_or_default(|r| r.participants.iter().map(|p| peer(p, me)).collect()),
@@ -394,7 +417,7 @@ fn peer(p: &Participant, me: Option<&str>) -> WatchPeer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use plaivo_core::watch_together::{EndReason, Event, Phase, PlayerState, Room};
+    use plaivo_core::watch_together::{Control, EndReason, Event, Phase, PlayerState, Room};
 
     fn participant(id: &str, name: &str, host: bool) -> Participant {
         Participant {
@@ -439,11 +462,23 @@ mod tests {
             (
                 v.display_code.as_str(),
                 v.host,
-                v.everyone_controls,
-                v.locked,
+                v.settings
+                    .iter()
+                    .map(|s| (s.setting, s.on))
+                    .collect::<Vec<_>>(),
+                v.settings_note.as_deref(),
                 v.status.as_str()
             ),
-            ("ABC-234", true, false, true, "Waiting for Bob")
+            (
+                "ABC-234",
+                true,
+                vec![
+                    (WatchRoomSetting::Control, false),
+                    (WatchRoomSetting::Lock, true)
+                ],
+                None,
+                "Waiting for Bob"
+            )
         );
         assert_eq!(
             v.peers
@@ -457,7 +492,10 @@ mod tests {
             peer_id: Some("p2".into()),
             ..s.clone()
         };
-        assert!(!view(&guest).can_control);
+        let g = view(&guest);
+        assert!(!g.can_control);
+        assert_eq!(g.settings_note.as_deref(), Some(HOST_SETS_ROOM));
+        assert_eq!(g.settings[1].value, "On");
         assert_eq!(
             Event::Action {
                 kind: "pause".into(),

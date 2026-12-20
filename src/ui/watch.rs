@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, ClipboardItem, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px,
 };
 use plaivo_core::watch_together::{
-    Connection, Control, MatchState, Media, format_code, mismatch_text, sync_label,
+    Connection, HOST_SETS_ROOM, MatchState, Media, format_code, mismatch_text, on_off, sync_label,
 };
 
 fn error_text(text: SharedString) -> Div {
@@ -192,8 +192,23 @@ impl Plaivo {
                 ))
             })
         });
-        let everyone = room.control == Control::Everyone;
-        let locked = room.locked;
+        let settings = s.room_settings().into_iter().map(|(setting, on)| {
+            let id = ("watch-setting", setting as usize);
+            if host {
+                toggle_row(id, setting.title(), setting.detail(), on).on_click(cx.listener(
+                    move |this, _, _, _| {
+                        this.watch_call(|wt| wt.set_room(setting, !on));
+                    },
+                ))
+            } else {
+                row(id, None, setting.title(), setting.detail()).child(
+                    div()
+                        .text_size(px(14.))
+                        .text_color(theme::muted())
+                        .child(on_off(on)),
+                )
+            }
+        });
         div()
             .flex()
             .flex_col()
@@ -291,49 +306,21 @@ impl Plaivo {
                 section(format!("Participants · {}", room.participants.len()))
                     .children(participants),
             )
-            .when(host, |d| {
-                d.child(
-                    section("Host controls")
-                        .child(
-                            toggle_row(
-                                "watch-everyone",
-                                "Everyone can control playback",
-                                "Anyone can pause, play and skip. Otherwise only you can.",
-                                everyone,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, _| {
-                                    this.watch_call(|wt| {
-                                        wt.set_control(if everyone {
-                                            Control::Host
-                                        } else {
-                                            Control::Everyone
-                                        });
-                                    });
-                                },
-                            )),
+            .child(
+                section("Room settings")
+                    .children(settings)
+                    .when(!host, |d| d.child(note(HOST_SETS_ROOM)))
+                    .when(host, |d| {
+                        d.child(
+                            row("watch-end", None, "End room", "Closes the room for everyone.")
+                                .child(pill("watch-end-button", "End", None, false).on_click(
+                                    cx.listener(|this, _, _, _| {
+                                        this.watch_call(plaivo_core::watch_together::WatchTogether::end);
+                                    }),
+                                )),
                         )
-                        .child(
-                            toggle_row("watch-lock", "Lock room", "No one else can join.", locked)
-                                .on_click(cx.listener(move |this, _, _, _| {
-                                    this.watch_call(|wt| wt.lock(!locked));
-                                })),
-                        )
-                        .child(
-                            row(
-                                "watch-end",
-                                None,
-                                "End room",
-                                "Closes the room for everyone.",
-                            )
-                            .child(
-                                pill("watch-end-button", "End", None, false).on_click(
-                                    cx.listener(|this, _, _, _| this.watch_call(plaivo_core::watch_together::WatchTogether::end)),
-                                ),
-                            ),
-                        ),
-                )
-            })
+                    }),
+            )
     }
 
     pub fn render_watch_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

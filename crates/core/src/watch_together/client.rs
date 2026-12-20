@@ -4,6 +4,7 @@ use super::media::Media;
 use super::party::{Connection, Event, Output, Party, PartyError, PartyState, Request};
 use super::protocol::{ClientMsg, Control, ErrorCode, Match, MsgType, ServerMsg, parse};
 use super::relays::{Relay, Relays, fetch_list};
+use super::text::RoomSetting;
 use std::error::Error;
 use std::hash::{BuildHasher, RandomState};
 use std::io::ErrorKind;
@@ -181,8 +182,12 @@ impl WatchTogether {
         self.send(Cmd::SetMedia(Box::new(media), position_ms));
     }
 
-    pub fn set_control(&self, mode: Control) {
-        self.send(Cmd::Control(mode));
+    pub fn set_room(&self, setting: RoomSetting, on: bool) {
+        self.send(match (setting, on) {
+            (RoomSetting::Control, true) => Cmd::Control(Control::Everyone),
+            (RoomSetting::Control, false) => Cmd::Control(Control::Host),
+            (RoomSetting::Lock, locked) => Cmd::Lock(locked),
+        });
     }
 
     pub fn transfer_host(&self, peer_id: &str) {
@@ -191,10 +196,6 @@ impl WatchTogether {
 
     pub fn kick(&self, peer_id: &str) {
         self.send(Cmd::Kick(peer_id.into()));
-    }
-
-    pub fn lock(&self, locked: bool) {
-        self.send(Cmd::Lock(locked));
     }
 
     pub fn end(&self) {

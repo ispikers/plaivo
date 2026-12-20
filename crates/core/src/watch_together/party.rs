@@ -2056,8 +2056,7 @@ mod tests {
         let alien = json!({"kind": "movie", "title": "Alien", "durationMs": 7_000_000});
         p.set_media(Media::parse(movie()).unwrap(), 0).unwrap();
         p.set_media(Media::parse(dune.clone()).unwrap(), 0).unwrap();
-        p.set_media(Media::parse(alien).unwrap(), 0)
-            .unwrap();
+        p.set_media(Media::parse(alien).unwrap(), 0).unwrap();
         let titles = |p: &mut Party, now| {
             drain(p, now)
                 .sent

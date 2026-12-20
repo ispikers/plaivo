@@ -45,6 +45,7 @@ import kotlinx.coroutines.launch
 import uniffi.plaivo_ffi.WatchCommand
 import uniffi.plaivo_ffi.WatchConnection
 import uniffi.plaivo_ffi.WatchListener
+import uniffi.plaivo_ffi.WatchRoomSetting
 import uniffi.plaivo_ffi.WatchState
 import uniffi.plaivo_ffi.forgetRoom
 import uniffi.plaivo_ffi.formatRoomCode
@@ -365,25 +366,27 @@ fun WatchTogetherScreen() {
                             }
                     }
                 }
+                SectionTitle("Room settings")
+                s.settings.forEach { setting ->
+                    key(setting.setting) {
+                        val glyph =
+                            when (setting.setting) {
+                                WatchRoomSetting.CONTROL -> Glyph.PlayCircle
+                                WatchRoomSetting.LOCK -> Glyph.Lock
+                            }
+                        SettingsRow(
+                            glyph,
+                            setting.title,
+                            setting.detail,
+                            onClick = if (s.host) ({ core.watchSetRoom(setting.setting, !setting.on) }) else null,
+                        ) {
+                            if (s.host) Switch(setting.on) else Value(setting.value)
+                        }
+                    }
+                }
+                s.settingsNote?.let { Note(it) }
                 if (s.host) {
-                    SectionTitle("Room")
-                    SettingsRow(
-                        Glyph.PlayCircle,
-                        "Who controls playback",
-                        "Play, pause, seek and speed",
-                        onClick = { core.watchSetControl(!s.everyoneControls) },
-                    ) {
-                        Value(if (s.everyoneControls) "Everyone" else "Host only")
-                    }
-                    SettingsRow(
-                        Glyph.Lock,
-                        "Lock room",
-                        "New people can't join",
-                        onClick = { core.watchLock(!s.locked) },
-                    ) {
-                        Switch(s.locked)
-                    }
-                    SettingsRow(Glyph.Close, "End room", "Closes the room for everyone", onClick = core::watchEnd)
+                    SettingsRow(Glyph.Close, "End room", "Closes the room for everyone.", onClick = core::watchEnd)
                 }
                 SettingsRow(Glyph.Logout, "Leave room", "", Modifier.focusRequester(anchor), onClick = core::watchLeave)
             }

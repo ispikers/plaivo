@@ -1,9 +1,37 @@
 use super::media::Media;
 use super::party::{Connection, EndReason, Event, PartyError, PartyState};
-use super::protocol::{ErrorCode, Match, MatchState, MsgType, PlayerState};
+use super::protocol::{Control, ErrorCode, Match, MatchState, MsgType, PlayerState};
 
 pub const HOST_PICKS: &str =
     "Only the host can choose what everyone watches. Leave the room to watch something else.";
+
+pub const HOST_SETS_ROOM: &str = "Only the host can change these.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoomSetting {
+    Control,
+    Lock,
+}
+
+impl RoomSetting {
+    pub fn title(self) -> &'static str {
+        match self {
+            RoomSetting::Control => "Everyone can control playback",
+            RoomSetting::Lock => "Lock room",
+        }
+    }
+
+    pub fn detail(self) -> &'static str {
+        match self {
+            RoomSetting::Control => "Play, pause, seek and speed. Otherwise only the host can.",
+            RoomSetting::Lock => "New people can't join.",
+        }
+    }
+}
+
+pub fn on_off(on: bool) -> &'static str {
+    if on { "On" } else { "Off" }
+}
 
 impl PartyError {
     pub fn text(&self) -> Option<&'static str> {
@@ -58,6 +86,15 @@ impl PartyState {
             .map(|id| room.participant(id).map_or("someone", |p| p.name.as_str()))
             .collect();
         (!names.is_empty()).then(|| format!("Waiting for {}", names.join(", ")))
+    }
+
+    pub fn room_settings(&self) -> Vec<(RoomSetting, bool)> {
+        self.room.as_ref().map_or_else(Vec::new, |r| {
+            vec![
+                (RoomSetting::Control, r.control == Control::Everyone),
+                (RoomSetting::Lock, r.locked),
+            ]
+        })
     }
 
     pub fn sync_text(&self) -> &'static str {
@@ -179,6 +216,23 @@ mod tests {
         );
         assert_ne!(PartyError::local(ErrorCode::Unreachable).text(), fallback);
         assert_eq!(PartyError::local(ErrorCode::Cancelled).text(), None);
+    }
+
+    #[test]
+    fn room_settings_read_the_room_for_everyone() {
+        assert!(PartyState::default().room_settings().is_empty());
+        let mut room = super::super::protocol::tests::test_room(
+            &serde_json::json!({"phase": "paused", "positionMs": 0, "atMs": 0, "rate": 1.0}),
+        );
+        room.control = Control::Everyone;
+        let s = PartyState {
+            room: Some(room),
+            ..Default::default()
+        };
+        assert_eq!(
+            s.room_settings(),
+            [(RoomSetting::Control, true), (RoomSetting::Lock, false)]
+        );
     }
 
     #[test]
