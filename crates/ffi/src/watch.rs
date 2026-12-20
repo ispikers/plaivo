@@ -415,6 +415,7 @@ mod tests {
             rev: 3,
             code: "ABC234".into(),
             epoch: 2,
+            hold_rev: None,
             phase: Phase::Waiting,
             position_ms: 0,
             at_ms: 0,

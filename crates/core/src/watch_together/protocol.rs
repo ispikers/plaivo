@@ -79,6 +79,8 @@ pub struct Room {
     pub rev: i64,
     pub code: String,
     pub epoch: i64,
+    #[serde(default, deserialize_with = "some")]
+    pub hold_rev: Option<i64>,
     pub phase: Phase,
     pub position_ms: i64,
     pub at_ms: i64,
@@ -126,6 +128,7 @@ impl Room {
         self.rev >= 1
             && int_ok(self.rev)
             && int_ok(self.epoch)
+            && self.hold_rev.is_none_or(int_ok)
             && int_ok(self.at_ms)
             && valid_code(&self.code)
             && (0..=MAX_DURATION_MS).contains(&self.position_ms)
@@ -331,6 +334,8 @@ pub enum ClientMsg {
         offset_ms: i64,
         #[serde(skip_serializing_if = "Option::is_none")]
         rtt_ms: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hold_rev: Option<i64>,
     },
     Play,
     Pause {
@@ -367,6 +372,10 @@ impl ClientMsg {
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).unwrap_or_default()
     }
+}
+
+fn some<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
@@ -539,6 +548,15 @@ pub(crate) mod tests {
                 match_: matched,
                 offset_ms: 0,
                 rtt_ms: Some(48),
+                hold_rev: None,
+            },
+            "status.hold-rev" => ClientMsg::Status {
+                epoch: 3,
+                player: PlayerState::Loading,
+                match_: matched,
+                offset_ms: 0,
+                rtt_ms: Some(48),
+                hold_rev: Some(12),
             },
             "play.basic" => ClientMsg::Play,
             "pause.with-position" => ClientMsg::Pause {
@@ -593,6 +611,7 @@ pub(crate) mod tests {
             match_: None,
             offset_ms: 0,
             rtt_ms: None,
+            hold_rev: None,
         };
         assert_eq!(
             status.to_json(),

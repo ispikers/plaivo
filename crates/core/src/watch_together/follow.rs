@@ -1,7 +1,13 @@
 use super::protocol::{Phase, Room};
 
 pub const TICK_MS: i64 = 500;
-pub const SEEK_COOLDOWN_MS: i64 = 2000;
+const SEEK_COOLDOWN_MS: i64 = 2000;
+const SEEK_MARGIN_MS: i64 = 250;
+const SEEK_MARGIN_MAX_MS: i64 = 5000;
+const CATCH_UP_RETRIES: i64 = 3;
+const CATCH_UP_BACKOFF_MS: i64 = 5000;
+const CATCH_UP_BACKOFF_MAX_MS: i64 = 30_000;
+const CATCH_UP_WAIT_MAX_MS: i64 = 10_000;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PlayerCommand {
@@ -27,6 +33,8 @@ pub struct Step {
     pub actions: Vec<PlayerCommand>,
     pub nudging: bool,
     pub play_in_ms: Option<i64>,
+    pub catching_up: bool,
+    pub catch_ups: i64,
 }
 
 pub struct StepIn<'a> {
@@ -35,9 +43,13 @@ pub struct StepIn<'a> {
     pub relay_now: i64,
     pub offset_ms: i64,
     pub player: &'a PlayerFeed,
-    pub applied_rate: f64,
+    pub applied_rate: Option<f64>,
     pub nudging: bool,
     pub since_seek_ms: Option<i64>,
+    pub seek_took_ms: Option<i64>,
+    pub play_took_ms: Option<i64>,
+    pub catching_up: bool,
+    pub catch_ups: i64,
 }
 
 pub fn round_rate(rate: f64) -> f64 {
@@ -70,6 +82,24 @@ pub fn hold_at(
     Some((clamp(anchor, end_of(player_duration)), play_in))
 }
 
+pub fn far(room: &Room, duration_ms: i64, relay_now: i64, offset_ms: i64, p: &PlayerFeed) -> bool {
+    let target = target(room, duration_ms, relay_now, offset_ms);
+    !at_end(target, p) && (p.position_ms - target).abs() > seek_threshold(p)
+}
+
+fn target(room: &Room, duration_ms: i64, relay_now: i64, offset_ms: i64) -> i64 {
+    (room.position_at(relay_now, duration_ms) + offset_ms).max(0)
+}
+
+fn at_end(target: i64, p: &PlayerFeed) -> bool {
+    end_of(p.duration_ms).is_some_and(|e| target >= e && p.position_ms >= e)
+}
+
+fn seek_threshold(p: &PlayerFeed) -> i64 {
+    p.seek_accuracy_ms
+        .max(if p.can_set_rate { 2000 } else { 1000 })
+}
+
 fn end_of(duration: Option<i64>) -> Option<i64> {
     duration.filter(|d| *d > 0).map(|d| (d - 1000).max(0))
 }
@@ -85,10 +115,19 @@ pub fn step(s: &StepIn) -> Step {
         return out;
     }
     let accuracy = p.seek_accuracy_ms.max(0);
-    let cooled = s.since_seek_ms.is_none_or(|t| t >= SEEK_COOLDOWN_MS);
+    let took = s.seek_took_ms.unwrap_or(0);
+    let play = s.play_took_ms.unwrap_or(0);
+    let lead = took + play + ((took + play) / 4).clamp(SEEK_MARGIN_MS, SEEK_MARGIN_MAX_MS);
+    let cooldown = if s.catch_ups < CATCH_UP_RETRIES {
+        SEEK_COOLDOWN_MS
+    } else {
+        let doublings = (s.catch_ups - CATCH_UP_RETRIES).min(3);
+        took + (CATCH_UP_BACKOFF_MS << doublings).min(CATCH_UP_BACKOFF_MAX_MS)
+    };
+    let cooled = s.since_seek_ms.is_none_or(|t| t >= cooldown);
     let end = end_of(p.duration_ms);
     let set_rate = |actions: &mut Vec<PlayerCommand>, want: f64| {
-        if p.can_set_rate && (s.applied_rate - want).abs() > 0.001 {
+        if p.can_set_rate && s.applied_rate.is_none_or(|a| (a - want).abs() > 0.001) {
             actions.push(PlayerCommand::SetRate(round_rate(want)));
         }
     };
@@ -105,32 +144,62 @@ pub fn step(s: &StepIn) -> Step {
         return out;
     }
 
-    let target = (room.position_at(s.relay_now, s.duration_ms) + s.offset_ms).max(0);
+    let target = target(room, s.duration_ms, s.relay_now, s.offset_ms);
     let mut nudging = s.nudging && p.can_set_rate;
-    if let Some(e) = end
-        && target >= e
-        && p.position_ms >= e
-    {
+    if at_end(target, p) {
         set_rate(&mut out.actions, room.rate);
+        if p.paused && p.duration_ms.is_some_and(|d| p.position_ms < d) {
+            out.actions.push(PlayerCommand::Play);
+        }
         return out;
+    }
+    let drift = p.position_ms - target;
+    out.catch_ups = s.catch_ups;
+    if s.catching_up && p.paused && drift > 0 && p.position_ms <= s.duration_ms + s.offset_ms {
+        let wait = (drift as f64 / room.rate).ceil() as i64 - play;
+        if wait <= CATCH_UP_WAIT_MAX_MS {
+            set_rate(&mut out.actions, room.rate);
+            if wait > 0 {
+                out.play_in_ms = Some(wait);
+                out.catching_up = true;
+            } else {
+                out.actions.push(PlayerCommand::Play);
+            }
+            return out;
+        }
     }
     if p.buffering {
         out.nudging = nudging;
         return out;
     }
-    let drift = p.position_ms - target;
-    let mut seek = false;
-    if p.can_set_rate {
-        if drift.abs() > accuracy.max(2000) {
-            nudging = false;
-            seek = cooled;
-        } else if nudging {
-            nudging = drift.abs() >= 150;
-        } else if drift.abs() > 350 {
-            nudging = true;
+    let far = drift.abs() > seek_threshold(p);
+    if far {
+        nudging = false;
+    } else if nudging {
+        nudging = drift.abs() >= 150;
+    } else if p.can_set_rate && drift.abs() > 350 {
+        nudging = true;
+    }
+    if far && cooled {
+        let landing = clamp(
+            room.position_at(s.relay_now + lead, s.duration_ms) + s.offset_ms,
+            end,
+        );
+        let landing_at_end = end == Some(landing);
+        if !p.paused && !landing_at_end {
+            out.actions.push(PlayerCommand::Pause);
         }
-    } else if drift.abs() > accuracy.max(1000) {
-        seek = cooled;
+        set_rate(&mut out.actions, room.rate);
+        out.actions.push(PlayerCommand::Seek(landing));
+        if p.paused && landing_at_end {
+            out.actions.push(PlayerCommand::Play);
+        }
+        out.catching_up = !landing_at_end;
+        out.catch_ups += 1;
+        return out;
+    }
+    if !far && !p.paused {
+        out.catch_ups = 0;
     }
     let want = if nudging {
         room.rate * if drift > 0 { 0.96 } else { 1.04 }
@@ -138,10 +207,6 @@ pub fn step(s: &StepIn) -> Step {
         room.rate
     };
     set_rate(&mut out.actions, want);
-    if seek {
-        out.actions
-            .push(PlayerCommand::Seek(clamp(target + 250, end)));
-    }
     if p.paused {
         out.actions.push(PlayerCommand::Play);
     }
@@ -163,7 +228,7 @@ mod tests {
     #[test]
     fn reconcile_vectors() {
         let cases = vectors("reconcile");
-        assert!(cases.len() > 70);
+        assert!(cases.len() > 120);
         for case in cases {
             let i = &case["input"];
             let pl = &i["player"];
@@ -183,9 +248,13 @@ mod tests {
                 relay_now: i["serverNowMs"].as_i64().unwrap(),
                 offset_ms: i["offsetMs"].as_i64().unwrap(),
                 player: &player,
-                applied_rate: pl["rate"].as_f64().unwrap(),
+                applied_rate: pl["rate"].as_f64(),
                 nudging: i["nudging"].as_bool().unwrap(),
                 since_seek_ms: i["sinceSeekMs"].as_i64(),
+                seek_took_ms: i["seekTookMs"].as_i64(),
+                play_took_ms: i["playTookMs"].as_i64(),
+                catching_up: i["catchingUp"].as_bool().unwrap(),
+                catch_ups: i["catchUps"].as_i64().unwrap(),
             });
             let actions: Vec<Value> = got
                 .actions
@@ -204,7 +273,7 @@ mod tests {
                 }
             }
             assert_eq!(
-                json!({"actions": actions, "nudging": got.nudging, "playInMs": got.play_in_ms}),
+                json!({"actions": actions, "nudging": got.nudging, "playInMs": got.play_in_ms, "catchingUp": got.catching_up, "catchUps": got.catch_ups}),
                 expect,
                 "{}",
                 case["name"]

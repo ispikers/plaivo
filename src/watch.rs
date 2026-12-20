@@ -682,6 +682,7 @@ mod tests {
             rev: 1,
             code: "ABCDEF".into(),
             epoch,
+            hold_rev: None,
             phase: Phase::Paused,
             position_ms: 0,
             at_ms: 0,

@@ -156,9 +156,33 @@ struct Link {
 #[derive(Clone, Copy, PartialEq)]
 struct Status {
     epoch: i64,
+    hold_rev: Option<i64>,
     player: PlayerState,
     match_: Option<Match>,
     offset_ms: i64,
+}
+
+#[derive(Clone, Copy)]
+enum Held {
+    Pause,
+    Seek(i64),
+    Rate(f64),
+}
+
+impl Held {
+    fn re(self) -> MsgType {
+        match self {
+            Held::Pause => MsgType::Pause,
+            Held::Seek(_) => MsgType::Seek,
+            Held::Rate(_) => MsgType::Rate,
+        }
+    }
+}
+
+struct Hold {
+    until: i64,
+    held: Held,
+    played: bool,
 }
 
 pub struct Party {
@@ -170,6 +194,7 @@ pub struct Party {
     url: Option<String>,
     open: bool,
     answer_by: Option<i64>,
+    sample_by: Option<i64>,
     cancel_by: Option<i64>,
     tried: Vec<String>,
     clock: Option<Clock>,
@@ -178,15 +203,23 @@ pub struct Party {
     epoch: Option<i64>,
     own_media: Option<Media>,
     pending_media: Option<(Media, i64)>,
+    waiting_media: Option<(Media, i64)>,
     feed: Option<(PlayerFeed, i64)>,
     away: bool,
     bound: bool,
-    applied_rate: f64,
+    applied_rate: Option<f64>,
     nudging: bool,
+    nudged: bool,
+    catching_up: bool,
+    catch_ups: i64,
     last_seek_at: Option<i64>,
+    seek_started: Option<i64>,
+    play_started: Option<i64>,
+    seek_took: Option<i64>,
+    play_took: Option<i64>,
     lane_until: Option<i64>,
     seek_in_lane: bool,
-    hold: Option<(i64, MsgType)>,
+    hold: Option<Hold>,
     next_step_at: i64,
     step_now: bool,
     play_at: Option<i64>,
@@ -214,6 +247,7 @@ impl Party {
             url: None,
             open: false,
             answer_by: None,
+            sample_by: None,
             cancel_by: None,
             tried: Vec::new(),
             clock: None,
@@ -222,12 +256,20 @@ impl Party {
             epoch: None,
             own_media: None,
             pending_media: None,
+            waiting_media: None,
             feed: None,
             away: false,
             bound: false,
-            applied_rate: 1.0,
+            applied_rate: None,
             nudging: false,
+            nudged: false,
+            catching_up: false,
+            catch_ups: 0,
             last_seek_at: None,
+            seek_started: None,
+            play_started: None,
+            seek_took: None,
+            play_took: None,
             lane_until: None,
             seek_in_lane: false,
             hold: None,
@@ -264,7 +306,7 @@ impl Party {
     pub fn next_deadline(&self) -> Option<i64> {
         let reconnecting = self.state.connection == Connection::Reconnecting;
         let window = reconnecting.then_some(self.dropped_at + RESUME_WINDOW_MS);
-        let blocked = [self.hold.as_ref().map(|&(t, _)| t), self.lane_until]
+        let blocked = [self.hold.as_ref().map(|h| h.until), self.lane_until]
             .into_iter()
             .flatten()
             .max();
@@ -379,6 +421,7 @@ impl Party {
             Connection::Connected if code == Some(4000) => self.end(EndReason::Replaced, None),
             Connection::Connected => {
                 self.state.connection = Connection::Reconnecting;
+                self.sample_by = None;
                 self.dropped_at = now;
                 self.attempt = 0;
                 if let Some(clock) = self.clock.take().filter(|c| c.best().is_some()) {
@@ -463,7 +506,7 @@ impl Party {
             Connection::Reconnecting if self.open => true,
             _ => return,
         };
-        self.answer_by = None;
+        self.sample_by = self.answer_by.take().filter(|_| !self.synced());
         self.request = None;
         self.link = Some(Link {
             code: j.code,
@@ -478,16 +521,17 @@ impl Party {
         if resumed {
             self.diff_participants(before.as_ref());
         }
-        let queued = self.pending_media.take();
-        let new_epoch = !resumed || self.epoch != Some(epoch);
+        let new_epoch = !resumed || self.epoch != Some(epoch) || j.media != self.state.media;
         if new_epoch {
             self.start_epoch(j.media);
         }
-        if queued
-            .as_ref()
-            .is_some_and(|(m, _)| !new_epoch || Some(m) != self.state.media.as_ref())
+        if new_epoch
+            && self
+                .pending_media
+                .as_ref()
+                .is_some_and(|(m, _)| Some(m) == self.state.media.as_ref())
         {
-            self.pending_media = queued;
+            self.pending_media = None;
         }
         self.attempt = 0;
         self.attempt_at = None;
@@ -496,16 +540,15 @@ impl Party {
         self.next_step_at = now;
         self.state.player = self.derive_player(now);
         self.pace_status(now);
-        if let Some((media, position_ms)) = self.pending_media.clone() {
-            if self.state.is_host() {
-                self.send(ClientMsg::SetMedia {
-                    media: Box::new(media),
-                    position_ms,
-                });
-            } else {
-                self.pending_media = None;
+        match self.pending_media.take() {
+            Some((media, position_ms)) if self.state.is_host() => {
+                self.send_media(media, position_ms);
+            }
+            Some(_) => {
+                self.waiting_media = None;
                 self.rebind();
             }
+            None => self.send_waiting(),
         }
     }
 
@@ -531,8 +574,14 @@ impl Party {
         }
         self.diff_participants(before.as_ref());
         if let Some(a) = action {
-            self.hold = None;
             let by_me = a.by.is_some() && a.by == self.state.peer_id;
+            if by_me && self.ends_hold(&a.kind) {
+                self.hold = None;
+            }
+            if by_me && new_epoch && a.kind == "media" && self.state.media.is_some() {
+                self.pending_media = None;
+                self.send_waiting();
+            }
             self.events.push(Event::Action {
                 kind: a.kind,
                 by: a.by,
@@ -560,9 +609,11 @@ impl Party {
             Connection::Connected => {
                 if re == Some(&MsgType::SetMedia) {
                     self.pending_media = None;
-                    self.rebind();
+                    self.send_waiting();
                 }
-                if self.hold.as_ref().is_some_and(|(_, kind)| Some(kind) == re) {
+                if self.hold.as_ref().is_some_and(|h| {
+                    re == Some(&h.held.re()) || (h.played && re == Some(&MsgType::Play))
+                }) {
                     self.hold = None;
                     self.step_now = true;
                 }
@@ -597,7 +648,11 @@ impl Party {
                     self.out.push(Output::Connect(url.clone()));
                 }
             }
-            Connection::Connected if now - self.last_recv >= SILENCE_MS => {
+            // SDK.md §7.1: a member that can't learn relay time in the connect timeout counts as dropped.
+            Connection::Connected
+                if now - self.last_recv >= SILENCE_MS
+                    || (self.sample_by.is_some_and(|t| now >= t) && !self.synced()) =>
+            {
                 self.out.push(Output::Close(1000));
                 self.on_drop(now, None);
             }
@@ -608,18 +663,19 @@ impl Party {
         if !self.state.in_room() {
             return;
         }
-        if self.state.connection == Connection::Connected
-            && self.clock.as_ref().is_some_and(|c| c.best().is_some())
-        {
+        if self.state.connection == Connection::Connected && self.synced() {
             self.old_clock = None;
+            self.sample_by = None;
         }
-        if self.hold.as_ref().is_some_and(|&(t, _)| now >= t) {
+        if self.hold.as_ref().is_some_and(|h| now >= h.until) {
             self.hold = None;
             self.step_now = true;
         }
         if self.lane_until.is_some_and(|t| now >= t) {
             self.lane_until = None;
             self.seek_in_lane = false;
+            self.seek_started = None;
+            self.play_started = None;
         }
         if self.play_at.is_some_and(|t| now >= t) {
             self.play_at = None;
@@ -650,9 +706,14 @@ impl Party {
         });
         self.feed = Some((feed, now));
         self.away = false;
-        self.lane_until = None;
-        self.seek_in_lane = false;
-        self.step_now |= changed;
+        if self.lane_until.take().is_some() {
+            self.seek_took = self.seek_started.take().map(|t| now - t).or(self.seek_took);
+            self.play_took = self.play_started.take().map(|t| now - t).or(self.play_took);
+        }
+        self.step_now |= changed || std::mem::take(&mut self.seek_in_lane);
+        if !feed.can_set_rate {
+            self.applied_rate = None;
+        }
         self.rebind();
     }
 
@@ -673,6 +734,7 @@ impl Party {
             return Err(PartyError::local(ErrorCode::InvalidMessage));
         }
         self.state.offset_ms = offset_ms;
+        self.end_catch_up();
         self.step_now = true;
         Ok(())
     }
@@ -680,6 +742,9 @@ impl Party {
     pub fn play(&mut self) -> Result<(), PartyError> {
         self.controller()?;
         self.send(ClientMsg::Play);
+        if let Some(h) = &mut self.hold {
+            h.played = true;
+        }
         Ok(())
     }
 
@@ -692,7 +757,7 @@ impl Party {
             self.command(PlayerCommand::Pause, now);
         }
         self.send(ClientMsg::Pause { position_ms });
-        self.hold = Some((now + HOLD_MS, MsgType::Pause));
+        self.hold_for(Held::Pause, now);
         Ok(())
     }
 
@@ -702,12 +767,12 @@ impl Party {
             return Err(PartyError::local(ErrorCode::InvalidMessage));
         }
         if self.bound {
+            self.end_catch_up();
             self.command(PlayerCommand::Seek(position_ms), now);
         }
-        self.send(ClientMsg::Seek {
-            position_ms: (position_ms - self.state.offset_ms).max(0),
-        });
-        self.hold = Some((now + HOLD_MS, MsgType::Seek));
+        let sent = (position_ms - self.state.offset_ms).max(0);
+        self.send(ClientMsg::Seek { position_ms: sent });
+        self.hold_for(Held::Seek(sent), now);
         Ok(())
     }
 
@@ -718,9 +783,10 @@ impl Party {
         }
         if self.bound && self.feed.is_some_and(|(f, _)| f.can_set_rate) {
             self.command(PlayerCommand::SetRate(follow::round_rate(rate)), now);
+            self.nudged = false;
         }
         self.send(ClientMsg::Rate { rate });
-        self.hold = Some((now + HOLD_MS, MsgType::Rate));
+        self.hold_for(Held::Rate(rate), now);
         Ok(())
     }
 
@@ -736,16 +802,64 @@ impl Party {
         if media.check(true).is_err() || !(0..=MAX_INT).contains(&position_ms) {
             return Err(PartyError::local(ErrorCode::InvalidMessage));
         }
-        self.own_media = Some(media.clone());
-        self.pending_media = Some((media.clone(), position_ms));
-        self.rebind();
-        if !queue {
-            self.send(ClientMsg::SetMedia {
-                media: Box::new(media),
-                position_ms,
-            });
+        if queue || self.pending_media.is_some() {
+            self.waiting_media = Some((media, position_ms));
+        } else {
+            self.send_media(media, position_ms);
         }
+        self.rebind();
         Ok(())
+    }
+
+    fn send_media(&mut self, media: Media, position_ms: i64) {
+        self.own_media = Some(media.clone());
+        self.send(ClientMsg::SetMedia {
+            media: Box::new(media.clone()),
+            position_ms,
+        });
+        self.pending_media = Some((media, position_ms));
+    }
+
+    fn send_waiting(&mut self) {
+        if let Some((media, position_ms)) = self.waiting_media.take()
+            && self.state.is_host()
+        {
+            self.send_media(media, position_ms);
+        }
+        self.rebind();
+    }
+
+    fn hold_for(&mut self, held: Held, now: i64) {
+        self.hold = Some(Hold {
+            until: now + HOLD_MS,
+            held,
+            played: false,
+        });
+    }
+
+    fn ends_hold(&self, kind: &str) -> bool {
+        let (Some(h), Some(room)) = (&self.hold, &self.state.room) else {
+            return false;
+        };
+        match (h.held, kind) {
+            (_, "play") => h.played,
+            (Held::Pause, "pause") => true,
+            (Held::Seek(sent), "seek") => {
+                let duration = self.state.media.as_ref().map_or(sent, |m| m.duration_ms);
+                room.position_ms == sent.min(duration)
+            }
+            (Held::Rate(sent), "rate") => room.rate == sent,
+            _ => false,
+        }
+    }
+
+    fn end_catch_up(&mut self) {
+        self.catching_up = false;
+        self.catch_ups = 0;
+    }
+
+    fn synced(&self) -> bool {
+        self.clock.as_ref().is_some_and(|c| c.best().is_some())
     }
 
     pub fn set_control(&mut self, mode: Control) -> Result<(), PartyError> {
@@ -832,11 +946,13 @@ impl Party {
         self.link = None;
         self.url = None;
         self.answer_by = None;
+        self.sample_by = None;
         self.clock = None;
         self.old_clock = None;
         self.rev = 0;
         self.epoch = None;
         self.pending_media = None;
+        self.waiting_media = None;
         self.bound = false;
         self.nudging = false;
         self.hold = None;
@@ -849,7 +965,7 @@ impl Party {
     }
 
     fn release(&mut self) {
-        if self.nudging
+        if self.nudged
             && let Some(room) = &self.state.room
         {
             self.out
@@ -860,15 +976,22 @@ impl Party {
         self.feed = None;
         self.bound = false;
         self.nudging = false;
+        self.nudged = false;
+        self.end_catch_up();
         self.play_at = None;
         self.lane_until = None;
         self.seek_in_lane = false;
+        self.last_seek_at = None;
+        self.seek_started = None;
+        self.play_started = None;
+        self.seek_took = None;
+        self.play_took = None;
     }
 
     fn start_epoch(&mut self, media: Option<Media>) {
         self.epoch = self.state.room.as_ref().map(|r| r.epoch);
         self.state.offset_ms = 0;
-        self.pending_media = None;
+        self.last_seek_at = None;
         let own = media.is_some() && media == self.own_media;
         self.state.match_ = match &media {
             None => None,
@@ -898,15 +1021,21 @@ impl Party {
         let bound = matched
             && self.feed.is_some()
             && self.state.media.is_some()
-            && self.pending_media.is_none();
+            && self.pending_media.is_none()
+            && self.waiting_media.is_none();
+        if bound != self.bound {
+            self.end_catch_up();
+        }
         if bound && !self.bound {
             self.nudging = false;
-            self.applied_rate = self.state.room.as_ref().map_or(1.0, |r| r.rate);
-            if self.feed.is_some_and(|(f, _)| f.can_set_rate) {
-                self.out
-                    .push(Output::Player(PlayerCommand::SetRate(follow::round_rate(
-                        self.applied_rate,
-                    ))));
+            self.applied_rate = None;
+            if let (Some((feed, _)), Some(room)) = (self.feed, &self.state.room)
+                && feed.can_set_rate
+            {
+                let rate = follow::round_rate(room.rate);
+                self.applied_rate = Some(rate);
+                self.nudged = false;
+                self.out.push(Output::Player(PlayerCommand::SetRate(rate)));
             }
             self.step_now = true;
         }
@@ -920,7 +1049,7 @@ impl Party {
         self.feed.map_or(0, |(f, at)| {
             let moving = !f.paused && !f.buffering && !f.loading;
             if moving {
-                f.position_ms + ((now - at) as f64 * self.applied_rate) as i64
+                f.position_ms + ((now - at) as f64 * self.applied_rate.unwrap_or(1.0)) as i64
             } else {
                 f.position_ms
             }
@@ -957,19 +1086,31 @@ impl Party {
             applied_rate: self.applied_rate,
             nudging: self.nudging,
             since_seek_ms: self.last_seek_at.map(|t| now - t),
+            seek_took_ms: self.seek_took,
+            play_took_ms: self.play_took,
+            catching_up: self.catching_up,
+            catch_ups: self.catch_ups,
         });
         self.nudging = step.nudging;
+        self.catching_up = step.catching_up;
+        self.catch_ups = step.catch_ups;
         self.play_at = step.play_in_ms.map(|d| now + d);
         for action in step.actions {
+            match action {
+                PlayerCommand::SetRate(_) => self.nudged = step.nudging,
+                PlayerCommand::Play => self.play_started = Some(now),
+                _ => {}
+            }
             self.command(action, now);
         }
     }
 
     fn command(&mut self, action: PlayerCommand, now: i64) {
         match action {
-            PlayerCommand::SetRate(r) => self.applied_rate = r,
+            PlayerCommand::SetRate(r) => self.applied_rate = Some(r),
             PlayerCommand::Seek(_) => {
                 self.last_seek_at = Some(now);
+                self.seek_started = Some(now);
                 self.seek_in_lane = true;
             }
             _ => {}
@@ -979,7 +1120,7 @@ impl Party {
     }
 
     fn derive_player(&self, now: i64) -> PlayerState {
-        let (Some(room), Some(_)) = (&self.state.room, &self.state.media) else {
+        let (Some(room), Some(media)) = (&self.state.room, &self.state.media) else {
             return PlayerState::Idle;
         };
         if self
@@ -996,6 +1137,7 @@ impl Party {
         let relay_now = self.relay_now(now);
         if feed.loading
             || self.seek_in_lane
+            || self.catching_up
             || (room.phase == Phase::Playing && relay_now.is_none())
         {
             return PlayerState::Loading;
@@ -1007,24 +1149,42 @@ impl Party {
         }) {
             return PlayerState::Loading;
         }
-        match (feed.buffering, held.is_none() && room.running(relay_now)) {
+        let following = held.is_none() && room.running(relay_now);
+        let player = PlayerFeed {
+            position_ms: self.player_position(now),
+            ..feed
+        };
+        match (feed.buffering, following) {
             (true, true) => PlayerState::Buffering,
             (true, false) => PlayerState::Loading,
+            (false, true)
+                if follow::far(
+                    room,
+                    media.duration_ms,
+                    relay_now,
+                    self.state.offset_ms,
+                    &player,
+                ) =>
+            {
+                PlayerState::Loading
+            }
             _ => PlayerState::Ready,
         }
     }
 
     fn pace_status(&mut self, now: i64) {
         let Some(epoch) = self.epoch else { return };
+        let hold_rev = self.state.room.as_ref().and_then(|r| r.hold_rev);
         let status = Status {
             epoch,
+            hold_rev,
             player: self.state.player,
             match_: self.state.match_,
             offset_ms: self.state.offset_ms,
         };
         let due = match self.last_status {
             None => true,
-            Some((last, _)) if last.epoch != epoch => true,
+            Some((last, _)) if (last.epoch, last.hold_rev) != (epoch, hold_rev) => true,
             Some((last, at)) if last != status => now - at >= SPACING_MS,
             Some((_, at)) => now - at >= HEARTBEAT_MS,
         };
@@ -1036,6 +1196,7 @@ impl Party {
                 match_: status.match_,
                 offset_ms: status.offset_ms,
                 rtt_ms,
+                hold_rev,
             });
             self.last_status = Some((status, now));
         }
@@ -1823,6 +1984,164 @@ mod tests {
             drain(&mut p, 100 + CONNECT_TIMEOUT_MS).other,
             [Output::Close(1000)]
         );
+    }
+
+    #[test]
+    fn status_echoes_the_hold_revision_and_a_new_one_skips_the_spacing() {
+        let mut p = joined(0, snapshot(1, 1, "paused", 0, 0, false), movie());
+        assert!(drain(&mut p, 0).sent[0].get("holdRev").is_none());
+        let mut room = snapshot(2, 1, "paused", 0, 0, false);
+        room["holdRev"] = 4.into();
+        p.on_text(100, &room_msg(room.clone(), None, None));
+        let sent = drain(&mut p, 100).sent;
+        assert_eq!(sent.last().unwrap()["holdRev"], 4, "{sent:?}");
+        room["rev"] = 3.into();
+        room["holdRev"] = 5.into();
+        p.on_text(150, &room_msg(room, None, None));
+        assert_eq!(drain(&mut p, 150).sent.last().unwrap()["holdRev"], 5);
+    }
+
+    #[test]
+    fn a_command_hold_ends_only_on_this_partys_answer_to_it() {
+        let mut p = joined(0, snapshot(1, 1, "paused", 0, 0, true), movie());
+        p.seek(5000, 0).unwrap();
+        let mut room = snapshot(2, 1, "paused", 3000, 0, true);
+        p.on_text(
+            10,
+            &room_msg(
+                room.clone(),
+                None,
+                Some(json!({"kind": "seek", "by": "p2"})),
+            ),
+        );
+        assert!(p.hold.is_some());
+        room["rev"] = 3.into();
+        p.on_text(
+            20,
+            &room_msg(
+                room.clone(),
+                None,
+                Some(json!({"kind": "seek", "by": "p1"})),
+            ),
+        );
+        assert!(p.hold.is_some(), "an earlier seek of another position");
+        room["rev"] = 4.into();
+        room["positionMs"] = 5000.into();
+        p.on_text(
+            30,
+            &room_msg(
+                room.clone(),
+                None,
+                Some(json!({"kind": "seek", "by": "p1"})),
+            ),
+        );
+        assert!(p.hold.is_none());
+
+        p.pause(40).unwrap();
+        p.play().unwrap();
+        room["rev"] = 5.into();
+        room["phase"] = "playing".into();
+        p.on_text(
+            50,
+            &room_msg(room, None, Some(json!({"kind": "play", "by": "p1"}))),
+        );
+        assert!(p.hold.is_none(), "the play after a no-op pause answers it");
+    }
+
+    #[test]
+    fn one_set_media_is_in_flight_and_only_its_own_epoch_answers_it() {
+        let mut p = joined(0, snapshot(1, 0, "idle", 0, 0, true), Value::Null);
+        drain(&mut p, 0);
+        let dune = json!({"kind": "movie", "title": "Dune", "durationMs": 9_000_000});
+        let alien = json!({"kind": "movie", "title": "Alien", "durationMs": 7_000_000});
+        p.set_media(Media::parse(movie()).unwrap(), 0).unwrap();
+        p.set_media(Media::parse(dune.clone()).unwrap(), 0).unwrap();
+        p.set_media(Media::parse(alien).unwrap(), 0)
+            .unwrap();
+        let titles = |p: &mut Party, now| {
+            drain(p, now)
+                .sent
+                .into_iter()
+                .filter(|m| m["type"] == "setMedia")
+                .map(|m| m["media"]["title"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(titles(&mut p, 0), ["Arrival"]);
+        p.on_text(
+            10,
+            &room_msg(
+                snapshot(2, 1, "waiting", 0, 0, true),
+                Some(dune),
+                Some(json!({"kind": "media", "by": "p2"})),
+            ),
+        );
+        assert!(titles(&mut p, 10).is_empty(), "another host's epoch");
+        p.on_text(
+            20,
+            &room_msg(
+                snapshot(3, 2, "waiting", 0, 0, true),
+                Some(movie()),
+                Some(json!({"kind": "media", "by": "p1"})),
+            ),
+        );
+        assert_eq!(p.state().match_.unwrap().state, MatchState::Matched);
+        assert_eq!(titles(&mut p, 20), ["Alien"]);
+    }
+
+    #[test]
+    fn a_resume_into_other_media_at_the_same_epoch_starts_a_new_epoch() {
+        let token = "a".repeat(43);
+        let mut p = joined(0, snapshot(1, 1, "paused", 0, 0, false), movie());
+        p.set_offset(1500).unwrap();
+        p.on_drop(0, None);
+        p.on_open(URL, 600, None);
+        drain(&mut p, 600);
+        let dune = json!({"kind": "movie", "title": "Dune", "durationMs": 9_000_000});
+        p.on_text(600, &json!({"type": "joined", "code": "K7MQ2X", "you": {"peerId": "p1", "token": token}, "room": snapshot(2, 1, "paused", 0, 0, false), "media": dune, "serverTime": 0}).to_string());
+        assert_eq!(p.state().media.as_ref().unwrap().title, "Dune");
+        assert_eq!(p.state().offset_ms, 0);
+    }
+
+    #[test]
+    fn a_join_without_a_clock_sample_in_the_connect_timeout_drops() {
+        let mut p = Party::new("Tester", "Plaivo/0.1.0", 1).unwrap();
+        p.start(Request::Create, 0).unwrap();
+        p.on_open(URL, 0, None);
+        p.take_outputs();
+        let token = "a".repeat(43);
+        p.on_text(100, &json!({"type": "joined", "code": "K7MQ2X", "you": {"peerId": "p1", "token": token}, "room": snapshot(1, 0, "idle", 0, 0, true), "media": null, "serverTime": 0}).to_string());
+        p.tick(CONNECT_TIMEOUT_MS - 1);
+        assert_eq!(p.state().connection, Connection::Connected);
+        p.tick(CONNECT_TIMEOUT_MS);
+        assert_eq!(p.state().connection, Connection::Reconnecting);
+    }
+
+    #[test]
+    fn a_running_room_far_from_the_player_reads_loading_before_the_seek() {
+        let start = OFFSET;
+        let mut p = joined(0, snapshot(1, 1, "playing", 0, start, false), movie());
+        p.set_match(
+            1,
+            Match {
+                state: MatchState::Matched,
+                delta_ms: Some(0),
+            },
+        );
+        let feed = |position_ms| PlayerFeed {
+            position_ms,
+            duration_ms: Some(DURATION),
+            can_set_rate: true,
+            ..Default::default()
+        };
+        p.set_player(1, feed(10_000), 100);
+        p.hold_for(Held::Pause, 100);
+        p.tick(100);
+        assert_eq!(p.state().player, PlayerState::Loading);
+        p.hold = None;
+        p.set_player(1, feed(100), 100);
+        p.tick(100);
+        drain(&mut p, 100);
+        assert_eq!(p.state().player, PlayerState::Ready);
     }
 
     #[test]
