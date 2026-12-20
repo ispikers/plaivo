@@ -94,6 +94,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
+import androidx.media3.ui.compose.state.rememberPlaybackSpeedState
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.nuvio.tv.libass.media.widget.AssSubtitleSurfaceView
@@ -118,6 +119,7 @@ import uniffi.plaivo_ffi.speedLabel
 private val CONTROLS_FOR = 3.seconds
 private const val HOLD_EVERY = 5
 private val HINT = 1200.milliseconds
+private const val HOLD_SPEED = 2f
 private const val SLEEP_WARNING_S = 30
 const val MINUTE_MS = 60_000L
 private const val ENDS_DRIFT_MS = 2_000L
@@ -158,6 +160,8 @@ fun PlayerScreen(player: PlayerActivity) {
     var stranded by remember { mutableStateOf(false) }
     var swallow by remember { mutableStateOf<Key?>(null) }
     var hint by remember { mutableStateOf<Pair<Glyph, String>?>(null) }
+    var held by remember { mutableStateOf(false) }
+    val speedState = rememberPlaybackSpeedState(exo)
     var upNext by remember { mutableStateOf<Int?>(null) }
     var sleepIn by remember { mutableStateOf<Int?>(null) }
     var scrub by remember { mutableStateOf<Float?>(null) }
@@ -423,6 +427,22 @@ fun PlayerScreen(player: PlayerActivity) {
                         if (panel != null) showPanel(null) else controls = !controls
                     }
                     detectTapGestures(
+                        onPress = {
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                if (held) {
+                                    held = false
+                                    speedState.restoreOverriddenSpeed()
+                                }
+                            }
+                        },
+                        onLongPress = {
+                            if (!player.watching()) {
+                                held = true
+                                speedState.temporarilyOverrideSpeedWith(HOLD_SPEED)
+                            }
+                        },
                         onTap = { toggle() },
                         onDoubleTap = { o ->
                             val side =
@@ -728,7 +748,7 @@ fun PlayerScreen(player: PlayerActivity) {
                 Text("${abs(cue) / 1000}s", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = white)
             }
 
-        hint?.let { (glyph, label) ->
+        (if (held) Glyph.FastForward to speedLabel(HOLD_SPEED.toDouble()) else hint)?.let { (glyph, label) ->
             Row(
                 Modifier.align(Alignment.TopCenter)
                     .padding(top = 32.dp)
