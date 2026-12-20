@@ -47,8 +47,9 @@ enum Cmd {
     Pause,
     Seek(i64),
     Rate(f64),
-    SetMedia(Box<Media>, i64),
+    SetMedia(Box<Media>, i64, bool),
     Control(Control),
+    MediaControl(Control),
     TransferHost(String),
     Kick(String),
     Lock(bool),
@@ -68,6 +69,7 @@ impl Cmd {
             Cmd::Rate(_) => MsgType::Rate,
             Cmd::SetMedia(..) => MsgType::SetMedia,
             Cmd::Control(_) => MsgType::SetControl,
+            Cmd::MediaControl(_) => MsgType::SetMediaControl,
             Cmd::TransferHost(_) => MsgType::TransferHost,
             Cmd::Kick(_) => MsgType::Kick,
             Cmd::Lock(_) => MsgType::Lock,
@@ -178,15 +180,16 @@ impl WatchTogether {
         self.send(Cmd::Rate(rate));
     }
 
-    pub fn set_media(&self, media: Media, position_ms: i64) {
-        self.send(Cmd::SetMedia(Box::new(media), position_ms));
+    pub fn set_media(&self, media: Media, position_ms: i64, autoplay: bool) {
+        self.send(Cmd::SetMedia(Box::new(media), position_ms, autoplay));
     }
 
     pub fn set_room(&self, setting: RoomSetting, on: bool) {
-        self.send(match (setting, on) {
-            (RoomSetting::Control, true) => Cmd::Control(Control::Everyone),
-            (RoomSetting::Control, false) => Cmd::Control(Control::Host),
-            (RoomSetting::Lock, locked) => Cmd::Lock(locked),
+        let mode = if on { Control::Everyone } else { Control::Host };
+        self.send(match setting {
+            RoomSetting::Control => Cmd::Control(mode),
+            RoomSetting::MediaControl => Cmd::MediaControl(mode),
+            RoomSetting::Lock => Cmd::Lock(on),
         });
     }
 
@@ -354,8 +357,11 @@ impl Io {
             Cmd::Pause => self.party.pause(now),
             Cmd::Seek(ms) => self.party.seek(ms, now),
             Cmd::Rate(rate) => self.party.set_rate(rate, now),
-            Cmd::SetMedia(media, position_ms) => self.party.set_media(*media, position_ms),
+            Cmd::SetMedia(media, position_ms, autoplay) => {
+                self.party.set_media(*media, position_ms, autoplay)
+            }
             Cmd::Control(mode) => self.party.set_control(mode),
+            Cmd::MediaControl(mode) => self.party.set_media_control(mode),
             Cmd::TransferHost(peer) => self.party.transfer_host(&peer),
             Cmd::Kick(peer) => self.party.kick(&peer),
             Cmd::Lock(locked) => self.party.lock(locked),

@@ -85,17 +85,21 @@ impl PartyState {
         self.me().is_some_and(|p| p.host)
     }
 
-    pub fn is_guest(&self) -> bool {
-        self.in_room() && !self.is_host()
+    pub fn can_control(&self) -> bool {
+        self.everyone_may(|r| r.control)
     }
 
-    pub fn can_control(&self) -> bool {
+    pub fn can_set_media(&self) -> bool {
+        self.everyone_may(|r| r.media_control)
+    }
+
+    fn everyone_may(&self, setting: impl FnOnce(&Room) -> Control) -> bool {
         self.is_host()
             || (self.me().is_some()
                 && self
                     .room
                     .as_ref()
-                    .is_some_and(|r| r.control == Control::Everyone))
+                    .is_some_and(|r| setting(r) == Control::Everyone))
     }
 
     pub fn in_room(&self) -> bool {
@@ -202,8 +206,8 @@ pub struct Party {
     rev: i64,
     epoch: Option<i64>,
     own_media: Option<Media>,
-    pending_media: Option<(Media, i64)>,
-    waiting_media: Option<(Media, i64)>,
+    pending_media: Option<(Media, i64, bool)>,
+    waiting_media: Option<(Media, i64, bool)>,
     feed: Option<(PlayerFeed, i64)>,
     away: bool,
     bound: bool,
@@ -529,7 +533,7 @@ impl Party {
             && self
                 .pending_media
                 .as_ref()
-                .is_some_and(|(m, _)| Some(m) == self.state.media.as_ref())
+                .is_some_and(|(m, ..)| Some(m) == self.state.media.as_ref())
         {
             self.pending_media = None;
         }
@@ -541,8 +545,8 @@ impl Party {
         self.state.player = self.derive_player(now);
         self.pace_status(now);
         match self.pending_media.take() {
-            Some((media, position_ms)) if self.state.is_host() => {
-                self.send_media(media, position_ms);
+            Some((media, position_ms, autoplay)) if self.state.can_set_media() => {
+                self.send_media(media, position_ms, autoplay);
             }
             Some(_) => {
                 self.waiting_media = None;
@@ -691,7 +695,7 @@ impl Party {
                     .state
                     .room
                     .as_ref()
-                    .is_some_and(|r| r.phase == Phase::Waiting));
+                    .is_some_and(|r| r.phase == Phase::Waiting && r.autoplay));
         if self.state.connection == Connection::Connected {
             self.pace_status(now);
         }
@@ -790,41 +794,50 @@ impl Party {
         Ok(())
     }
 
-    pub fn set_media(&mut self, media: Media, position_ms: i64) -> Result<(), PartyError> {
+    pub fn set_media(
+        &mut self,
+        media: Media,
+        position_ms: i64,
+        autoplay: bool,
+    ) -> Result<(), PartyError> {
         let queue = match self.state.connection {
-            Connection::Reconnecting => self.state.is_host(),
+            Connection::Reconnecting => self.state.can_set_media(),
             Connection::Connecting => self.request == Some(Request::Create),
             _ => false,
         };
         if !queue {
-            self.host()?;
+            self.member()?;
+            if !self.state.can_set_media() {
+                return Err(PartyError::local(ErrorCode::Forbidden));
+            }
         }
         if media.check(true).is_err() || !(0..=MAX_INT).contains(&position_ms) {
             return Err(PartyError::local(ErrorCode::InvalidMessage));
         }
         if queue || self.pending_media.is_some() {
-            self.waiting_media = Some((media, position_ms));
+            self.waiting_media = Some((media, position_ms, autoplay));
         } else {
-            self.send_media(media, position_ms);
+            self.send_media(media, position_ms, autoplay);
         }
         self.rebind();
         Ok(())
     }
 
-    fn send_media(&mut self, media: Media, position_ms: i64) {
+    fn send_media(&mut self, media: Media, position_ms: i64, autoplay: bool) {
         self.own_media = Some(media.clone());
         self.send(ClientMsg::SetMedia {
             media: Box::new(media.clone()),
             position_ms,
+            autoplay,
         });
-        self.pending_media = Some((media, position_ms));
+        self.pending_media = Some((media, position_ms, autoplay));
     }
 
     fn send_waiting(&mut self) {
-        if let Some((media, position_ms)) = self.waiting_media.take()
-            && self.state.is_host()
+        if let Some((media, position_ms, autoplay)) = self.waiting_media.take()
+            && self.state.can_set_media()
         {
-            self.send_media(media, position_ms);
+            self.send_media(media, position_ms, autoplay);
         }
         self.rebind();
     }
@@ -864,6 +877,10 @@ impl Party {
 
     pub fn set_control(&mut self, mode: Control) -> Result<(), PartyError> {
         self.host_send(ClientMsg::SetControl { mode })
+    }
+
+    pub fn set_media_control(&mut self, mode: Control) -> Result<(), PartyError> {
+        self.host_send(ClientMsg::SetMediaControl { mode })
     }
 
     pub fn lock(&mut self, locked: bool) -> Result<(), PartyError> {
@@ -1599,7 +1616,7 @@ mod tests {
         let mut p = joined(0, snapshot(1, 0, "idle", 0, 0, true), Value::Null);
         assert!(p.state().is_host());
         let media = Media::parse(movie()).unwrap();
-        p.set_media(media.clone(), 0).unwrap();
+        p.set_media(media.clone(), 0, true).unwrap();
         assert_eq!(drain(&mut p, 0).sent.last().unwrap()["type"], "setMedia");
         p.on_text(
             10,
@@ -1728,11 +1745,12 @@ mod tests {
     fn media_queued_while_reconnecting_survives_a_resume_into_a_new_epoch() {
         let token = "a".repeat(43);
         let mut p = joined(0, snapshot(1, 0, "idle", 0, 0, true), Value::Null);
-        p.set_media(Media::parse(movie()).unwrap(), 0).unwrap();
+        p.set_media(Media::parse(movie()).unwrap(), 0, true)
+            .unwrap();
         drain(&mut p, 0);
         p.on_drop(0, None);
         let dune = json!({"kind": "movie", "title": "Dune", "durationMs": 9_000_000});
-        p.set_media(Media::parse(dune).unwrap(), 0).unwrap();
+        p.set_media(Media::parse(dune).unwrap(), 0, true).unwrap();
         p.on_open(URL, 600, None);
         drain(&mut p, 600);
         p.on_text(600, &json!({"type": "joined", "code": "K7MQ2X", "you": {"peerId": "p1", "token": token}, "room": snapshot(2, 1, "waiting", 0, 0, true), "media": movie(), "serverTime": 0}).to_string());
@@ -1766,7 +1784,7 @@ mod tests {
         let mut p = joined(0, snapshot(1, 0, "idle", 0, 0, true), Value::Null);
         drain(&mut p, 0);
         p.on_drop(0, None);
-        p.set_media(media.clone(), 500).unwrap();
+        p.set_media(media.clone(), 500, true).unwrap();
         assert!(drain(&mut p, 0).sent.is_empty());
         p.on_open(URL, 600, None);
         drain(&mut p, 600);
@@ -1780,11 +1798,11 @@ mod tests {
 
         let mut p = Party::new("Tester", "Plaivo/0.1.0", 7).unwrap();
         assert_eq!(
-            p.set_media(media.clone(), 0).unwrap_err().code,
+            p.set_media(media.clone(), 0, true).unwrap_err().code,
             ErrorCode::NotInRoom
         );
         p.start(Request::Create, 0).unwrap();
-        p.set_media(media.clone(), 0).unwrap();
+        p.set_media(media.clone(), 0, true).unwrap();
         p.on_open(URL, 0, None);
         assert!(
             !drain(&mut p, 0)
@@ -1803,8 +1821,42 @@ mod tests {
         let mut p = joined(0, snapshot(1, 0, "idle", 0, 0, false), Value::Null);
         p.on_drop(0, None);
         assert_eq!(
-            p.set_media(media, 0).unwrap_err().code,
+            p.set_media(media, 0, true).unwrap_err().code,
             ErrorCode::NotInRoom
+        );
+    }
+
+    #[test]
+    fn media_control_decides_who_sets_media_and_autoplay_false_is_sent() {
+        let media = Media::parse(movie()).unwrap();
+        let mut p = joined(0, snapshot(1, 0, "idle", 0, 0, false), Value::Null);
+        assert!(!p.state().can_set_media());
+        assert_eq!(
+            p.set_media(media.clone(), 0, false).unwrap_err().code,
+            ErrorCode::Forbidden
+        );
+
+        let mut room = snapshot(2, 0, "idle", 0, 0, false);
+        room["mediaControl"] = json!("everyone");
+        p.on_text(10, &room_msg(room, None, None));
+        drain(&mut p, 10);
+        assert!(p.state().can_set_media() && !p.state().can_control());
+        p.set_media(media.clone(), 0, false).unwrap();
+        let sent = drain(&mut p, 10).sent;
+        let m = sent.last().unwrap();
+        assert_eq!(
+            (&m["type"], &m["autoplay"]),
+            (&json!("setMedia"), &json!(false))
+        );
+
+        let mut p = joined(0, snapshot(1, 0, "idle", 0, 0, true), Value::Null);
+        p.set_media(media, 0, true).unwrap();
+        let sent = drain(&mut p, 0).sent;
+        assert!(sent.last().unwrap().get("autoplay").is_none(), "{sent:?}");
+        assert_eq!(p.set_media_control(Control::Everyone), Ok(()));
+        assert_eq!(
+            drain(&mut p, 0).sent.last().unwrap(),
+            &json!({"type": "setMediaControl", "mode": "everyone"})
         );
     }
 
@@ -2054,9 +2106,11 @@ mod tests {
         drain(&mut p, 0);
         let dune = json!({"kind": "movie", "title": "Dune", "durationMs": 9_000_000});
         let alien = json!({"kind": "movie", "title": "Alien", "durationMs": 7_000_000});
-        p.set_media(Media::parse(movie()).unwrap(), 0).unwrap();
-        p.set_media(Media::parse(dune.clone()).unwrap(), 0).unwrap();
-        p.set_media(Media::parse(alien).unwrap(), 0).unwrap();
+        p.set_media(Media::parse(movie()).unwrap(), 0, true)
+            .unwrap();
+        p.set_media(Media::parse(dune.clone()).unwrap(), 0, true)
+            .unwrap();
+        p.set_media(Media::parse(alien).unwrap(), 0, true).unwrap();
         let titles = |p: &mut Party, now| {
             drain(p, now)
                 .sent

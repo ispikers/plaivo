@@ -10,6 +10,7 @@ pub const HOST_SETS_ROOM: &str = "Only the host can change these.";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoomSetting {
     Control,
+    MediaControl,
     Lock,
 }
 
@@ -17,6 +18,7 @@ impl RoomSetting {
     pub fn title(self) -> &'static str {
         match self {
             RoomSetting::Control => "Everyone can control playback",
+            RoomSetting::MediaControl => "Everyone can choose what to watch",
             RoomSetting::Lock => "Lock room",
         }
     }
@@ -24,6 +26,9 @@ impl RoomSetting {
     pub fn detail(self) -> &'static str {
         match self {
             RoomSetting::Control => "Play, pause, seek and speed. Otherwise only the host can.",
+            RoomSetting::MediaControl => {
+                "Anyone can start a title for the room. Otherwise only the host can."
+            }
             RoomSetting::Lock => "New people can't join.",
         }
     }
@@ -88,10 +93,24 @@ impl PartyState {
         (!names.is_empty()).then(|| format!("Waiting for {}", names.join(", ")))
     }
 
+    pub fn pick_note(&self) -> Option<&'static str> {
+        (self.room.is_some() && self.media.is_none()).then(|| {
+            if self.can_set_media() {
+                "Open a movie or episode and choose Watch together to start."
+            } else {
+                "Waiting for the host to pick something."
+            }
+        })
+    }
+
     pub fn room_settings(&self) -> Vec<(RoomSetting, bool)> {
         self.room.as_ref().map_or_else(Vec::new, |r| {
             vec![
                 (RoomSetting::Control, r.control == Control::Everyone),
+                (
+                    RoomSetting::MediaControl,
+                    r.media_control == Control::Everyone,
+                ),
                 (RoomSetting::Lock, r.locked),
             ]
         })
@@ -230,8 +249,16 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
+            s.pick_note(),
+            Some("Waiting for the host to pick something.")
+        );
+        assert_eq!(
             s.room_settings(),
-            [(RoomSetting::Control, true), (RoomSetting::Lock, false)]
+            [
+                (RoomSetting::Control, true),
+                (RoomSetting::MediaControl, false),
+                (RoomSetting::Lock, false)
+            ]
         );
     }
 

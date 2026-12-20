@@ -86,6 +86,10 @@ pub struct Room {
     pub at_ms: i64,
     pub rate: f64,
     pub control: Control,
+    #[serde(default)]
+    pub media_control: Control,
+    #[serde(default = "yes")]
+    pub autoplay: bool,
     pub locked: bool,
     pub waiting_on: Vec<String>,
     pub participants: Vec<Participant>,
@@ -133,6 +137,7 @@ impl Room {
             && valid_code(&self.code)
             && (0..=MAX_DURATION_MS).contains(&self.position_ms)
             && (self.phase != Phase::Idle || self.position_ms == 0)
+            && (self.autoplay || self.phase == Phase::Waiting)
             && (0.5..=2.0).contains(&self.rate)
             && waiting
             && participants
@@ -202,6 +207,7 @@ pub enum MsgType {
     Rate,
     SetMedia,
     SetControl,
+    SetMediaControl,
     TransferHost,
     Kick,
     Lock,
@@ -351,8 +357,13 @@ pub enum ClientMsg {
     SetMedia {
         media: Box<Media>,
         position_ms: i64,
+        #[serde(skip_serializing_if = "is_true")]
+        autoplay: bool,
     },
     SetControl {
+        mode: Control,
+    },
+    SetMediaControl {
         mode: Control,
     },
     TransferHost {
@@ -380,6 +391,14 @@ fn some<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T
 
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
     Option::deserialize(d)
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
 }
 
 fn int_ok(v: i64) -> bool {
@@ -566,6 +585,12 @@ pub(crate) mod tests {
                 position_ms: 120_000,
             },
             "rate.faster" => ClientMsg::Rate { rate: 1.25 },
+            "setMediaControl.everyone" => ClientMsg::SetMediaControl {
+                mode: Control::Everyone,
+            },
+            "setMediaControl.host" => ClientMsg::SetMediaControl {
+                mode: Control::Host,
+            },
             "setControl.everyone" => ClientMsg::SetControl {
                 mode: Control::Everyone,
             },

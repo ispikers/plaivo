@@ -391,7 +391,7 @@ class PlayerActivity : ComponentActivity() {
                 exo.prepare()
                 if (exo.playWhenReady) reportChange() else if (started()) exo.playWhenReady = true
                 Watch.loaded(p.server, p.key, p.durationMs.toLong())
-                if (!same) Watch.started(p.server, p.key)
+                if (!same) Watch.started(p.server, p.key, autoplay = previous != null)
                 val show = p.showKey
                 if (show == null) {
                     queueShow = null

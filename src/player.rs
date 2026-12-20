@@ -652,6 +652,7 @@ impl Plaivo {
         from_start: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        let advancing = self.player.advancing;
         let resume = it.resume_ms().filter(|_| !from_start);
         let (title, parts) = heading(&it);
         let subtitle = join(&parts);
@@ -706,6 +707,7 @@ impl Plaivo {
             it.rating_key.clone(),
             Some(it.clone()),
             at,
+            advancing,
             cx,
         );
         let link = |key: &str, season: Option<&str>| {

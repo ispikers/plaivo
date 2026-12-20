@@ -38,6 +38,7 @@ pub struct WatchPeer {
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq)]
 pub enum WatchRoomSetting {
     Control,
+    MediaControl,
     Lock,
 }
 
@@ -58,8 +59,10 @@ pub struct WatchState {
     pub epoch: i64,
     pub host: bool,
     pub can_control: bool,
+    pub can_set_media: bool,
     pub settings: Vec<WatchSetting>,
     pub settings_note: Option<String>,
+    pub pick_note: Option<String>,
     pub media: Option<String>,
     pub status: String,
     pub peers: Vec<WatchPeer>,
@@ -181,8 +184,8 @@ impl Plaivo {
 
     pub fn watch_refusal(&self, room_item: bool) -> Option<String> {
         let state = lock(&self.watch).as_ref()?.state.clone();
-        let guest = lock(&state).is_guest();
-        (guest && !room_item).then(|| HOST_PICKS.to_owned())
+        let s = lock(&state);
+        (s.in_room() && !s.can_set_media() && !room_item).then(|| HOST_PICKS.to_owned())
     }
 
     pub fn watch_unavailable(&self, epoch: i64) -> Option<String> {
@@ -205,7 +208,7 @@ impl Plaivo {
         })
     }
 
-    pub fn watch_share(&self, server_id: String, key: String) -> R<()> {
+    pub fn watch_share(&self, server_id: String, key: String, autoplay: bool) -> R<()> {
         if server_id == DISCOVER_ID {
             return Err("Only titles in your libraries can be watched together".into());
         }
@@ -220,7 +223,7 @@ impl Plaivo {
             .flatten();
         let media = describe(&srv.id, &it, show.as_ref())
             .map_err(|e| format!("This can't be shared ({e})"))?;
-        if !self.with_watch(|w| w.set_media(media, 0)) {
+        if !self.with_watch(|w| w.set_media(media, 0, autoplay)) {
             return Err("Join a room first".into());
         }
         Ok(())
@@ -229,6 +232,7 @@ impl Plaivo {
     pub fn watch_set_room(&self, setting: WatchRoomSetting, on: bool) {
         let setting = match setting {
             WatchRoomSetting::Control => RoomSetting::Control,
+            WatchRoomSetting::MediaControl => RoomSetting::MediaControl,
             WatchRoomSetting::Lock => RoomSetting::Lock,
         };
         self.with_watch(|w| w.set_room(setting, on));
@@ -377,12 +381,14 @@ fn view(s: &PartyState) -> WatchState {
         epoch: room.map_or(0, |r| r.epoch),
         host: s.is_host(),
         can_control: s.can_control(),
+        can_set_media: s.can_set_media(),
         settings: s
             .room_settings()
             .into_iter()
             .map(|(setting, on)| WatchSetting {
                 setting: match setting {
                     RoomSetting::Control => WatchRoomSetting::Control,
+                    RoomSetting::MediaControl => WatchRoomSetting::MediaControl,
                     RoomSetting::Lock => WatchRoomSetting::Lock,
                 },
                 title: setting.title().into(),
@@ -392,6 +398,7 @@ fn view(s: &PartyState) -> WatchState {
             })
             .collect(),
         settings_note: (!s.is_host()).then(|| HOST_SETS_ROOM.into()),
+        pick_note: s.pick_note().map(Into::into),
         media: s.media.as_ref().map(Media::display_title),
         status,
         peers: room.map_or_default(|r| r.participants.iter().map(|p| peer(p, me)).collect()),
@@ -444,6 +451,8 @@ mod tests {
             at_ms: 0,
             rate: 1.0,
             control: Control::Host,
+            media_control: Control::Host,
+            autoplay: true,
             locked: true,
             waiting_on: vec!["p2".into()],
             participants: vec![
@@ -474,6 +483,7 @@ mod tests {
                 true,
                 vec![
                     (WatchRoomSetting::Control, false),
+                    (WatchRoomSetting::MediaControl, false),
                     (WatchRoomSetting::Lock, true)
                 ],
                 None,
@@ -493,9 +503,9 @@ mod tests {
             ..s.clone()
         };
         let g = view(&guest);
-        assert!(!g.can_control);
+        assert!(!g.can_control && !g.can_set_media);
         assert_eq!(g.settings_note.as_deref(), Some(HOST_SETS_ROOM));
-        assert_eq!(g.settings[1].value, "On");
+        assert_eq!(g.settings[2].value, "On");
         assert_eq!(
             Event::Action {
                 kind: "pause".into(),

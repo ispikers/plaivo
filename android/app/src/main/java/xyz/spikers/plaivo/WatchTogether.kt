@@ -141,13 +141,13 @@ object Watch : WatchListener {
         background.launch { runCatching { core.watchJoin(code, create) }.onFailure { main.post { toast(it.message) } } }
     }
 
-    fun share(server: String, key: String) {
+    fun share(server: String, key: String, autoplay: Boolean) {
         val create = !inRoom && state?.connection != WatchConnection.CONNECTING
         if (create) roomCode = null
         background.launch {
             runCatching {
                     if (create) core.watchCreate()
-                    core.watchShare(server, key)
+                    core.watchShare(server, key, autoplay)
                 }
                 .onFailure { main.post { toast(it.message) } }
         }
@@ -159,8 +159,8 @@ object Watch : WatchListener {
         return true
     }
 
-    fun started(server: String, key: String) {
-        if (inRoom && epochFor(server, key) == null) share(server, key)
+    fun started(server: String, key: String, autoplay: Boolean) {
+        if (inRoom && epochFor(server, key) == null) share(server, key, autoplay)
     }
 
     fun epochFor(server: String, key: String): Long? = item?.takeIf { it.server == server && it.key == key }?.epoch
@@ -287,10 +287,7 @@ fun WatchTogetherScreen() {
                 SectionTitle("Watching")
                 val media = s.media
                 if (media == null) {
-                    Note(
-                        if (s.host) "${if (touch) "Long-press" else "Hold OK on"} any poster and choose Watch together."
-                        else "Waiting for the host to pick something."
-                    )
+                    s.pickNote?.let { Note(it) }
                 } else {
                     SettingsRow(
                         Glyph.PlayCircle,
@@ -372,6 +369,7 @@ fun WatchTogetherScreen() {
                         val glyph =
                             when (setting.setting) {
                                 WatchRoomSetting.CONTROL -> Glyph.PlayCircle
+                                WatchRoomSetting.MEDIA_CONTROL -> Glyph.Movie
                                 WatchRoomSetting.LOCK -> Glyph.Lock
                             }
                         SettingsRow(

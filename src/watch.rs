@@ -124,7 +124,7 @@ impl Watch {
     }
 
     fn can_share(&self) -> bool {
-        self.creating || self.state.is_host()
+        self.creating || self.state.can_set_media()
     }
 
     fn is_room_file(&self, server: &str, key: &str) -> bool {
@@ -134,7 +134,7 @@ impl Watch {
     }
 
     pub fn can_start(&self, server: &str, key: &str) -> bool {
-        !self.state.is_guest() || self.is_room_file(server, key)
+        !self.state.in_room() || self.state.can_set_media() || self.is_room_file(server, key)
     }
 
     pub fn shutdown(&mut self) {
@@ -318,7 +318,7 @@ impl Plaivo {
 
     pub fn watch_together(&mut self, server: String, key: String, cx: &mut Context<Self>) {
         let w = &self.watch;
-        if w.in_room() && !w.state.is_host() {
+        if w.in_room() && !w.state.can_set_media() {
             return self.toast(HOST_PICKS, cx);
         }
         if !w.busy() {
@@ -328,7 +328,7 @@ impl Plaivo {
         if same {
             self.cancel_pending_play();
             let at = (self.player.time * 1000.0) as i64;
-            self.watch_share(server, key, None, at, cx);
+            self.watch_share(server, key, None, at, false, cx);
             self.expand_player(cx);
         } else {
             self.play(server, key, cx);
@@ -341,6 +341,7 @@ impl Plaivo {
         key: String,
         item: Option<Item>,
         position_ms: i64,
+        autoplay: bool,
         cx: &mut Context<Self>,
     ) {
         let w = &self.watch;
@@ -387,7 +388,7 @@ impl Plaivo {
                     return this.toast("This video can't be shared with the room.", cx);
                 };
                 if this.watch.can_share() {
-                    this.watch_call(|wt| wt.set_media(media, position_ms.max(0)));
+                    this.watch_call(|wt| wt.set_media(media, position_ms.max(0), autoplay));
                 }
             },
         );
@@ -688,6 +689,8 @@ mod tests {
             at_ms: 0,
             rate: 1.0,
             control: Control::Host,
+            media_control: Control::Host,
+            autoplay: true,
             locked: false,
             waiting_on: vec![],
             participants: vec![me],

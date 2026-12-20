@@ -195,7 +195,7 @@ fn two_clients_sync_on_the_public_relay() {
         server: "test".into(),
         item: "1".into(),
     });
-    a.wt.set_media(media.clone(), 0);
+    a.wt.set_media(media.clone(), 0, true);
     a.attached = true;
     wait(&mut [&mut a, &mut b], "media", 20, |p| {
         p[1].state.media.is_some()

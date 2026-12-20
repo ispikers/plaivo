@@ -578,7 +578,9 @@ private fun RoundActions(
 ) {
     val play = LocalPlay.current
     val menu = LocalCardMenu.current
-    d.playKey?.let { k -> RoundAction(HeroAction.WatchTogether, Glyph.Group, d, onHint) { Watch.share(d.server, k) } }
+    d.playKey?.let { k ->
+        RoundAction(HeroAction.WatchTogether, Glyph.Group, d, onHint) { Watch.share(d.server, k, autoplay = false) }
+    }
     d.trailerKey?.let { t -> RoundAction(HeroAction.Trailer, Glyph.Movie, d, onHint) { play(d.server, t) } }
     if (d.canMarkWatched)
         RoundAction(

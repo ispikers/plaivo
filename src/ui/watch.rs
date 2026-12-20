@@ -296,11 +296,7 @@ impl Plaivo {
                             }),
                         )
                     })
-                    .when(host && s.media.is_none(), |d| {
-                        d.child(note(
-                            "Open a movie or episode and choose Watch together to start.",
-                        ))
-                    }),
+                    .children(s.pick_note().map(note)),
             )
             .child(
                 section(format!("Participants · {}", room.participants.len()))
