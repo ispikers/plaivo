@@ -152,6 +152,16 @@ object Watch : WatchListener {
         }
     }
 
+    fun refuse(server: String, key: String): Boolean {
+        val text = core.watchRefusal(epochFor(server, key) != null) ?: return false
+        toast(text)
+        return true
+    }
+
+    fun started(server: String, key: String) {
+        if (inRoom && epochFor(server, key) == null) share(server, key)
+    }
+
     fun epochFor(server: String, key: String): Long? = item?.takeIf { it.server == server && it.key == key }?.epoch
 
     fun loaded(server: String, key: String, durationMs: Long) {

@@ -2,6 +2,9 @@ use super::media::Media;
 use super::party::{Connection, EndReason, Event, PartyError, PartyState};
 use super::protocol::{ErrorCode, Match, MatchState, MsgType, PlayerState};
 
+pub const HOST_PICKS: &str =
+    "Only the host can choose what everyone watches. Leave the room to watch something else.";
+
 impl PartyError {
     pub fn text(&self) -> Option<&'static str> {
         let starting = matches!(self.re, Some(MsgType::Create | MsgType::Join));
@@ -19,6 +22,9 @@ impl PartyError {
             ErrorCode::RoomLocked | ErrorCode::Locked => "That room is locked.",
             ErrorCode::RelayFull => "The Watch Together servers are busy. Try again soon.",
             ErrorCode::Unreachable => "Couldn't reach the Watch Together server.",
+            ErrorCode::Forbidden | ErrorCode::NotHost if self.re == Some(MsgType::SetMedia) => {
+                HOST_PICKS
+            }
             ErrorCode::Forbidden | ErrorCode::NotHost => "Only the host can do that in this room.",
             ErrorCode::NotInRoom => "You're not connected to the room right now.",
             ErrorCode::AlreadyInRoom => "You're already in a room.",
@@ -156,6 +162,10 @@ mod tests {
             Event::Error(err(ErrorCode::Forbidden, Some(MsgType::Seek)))
                 .text(&s)
                 .is_some()
+        );
+        assert_eq!(
+            err(ErrorCode::Forbidden, Some(MsgType::SetMedia)).text(),
+            Some(HOST_PICKS)
         );
     }
 

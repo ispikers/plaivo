@@ -166,7 +166,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun play(server: String, key: String) {
-        startActivity(PlayerActivity.intent(this, server, key))
+        if (!Watch.refuse(server, key)) startActivity(PlayerActivity.intent(this, server, key))
     }
 }
 

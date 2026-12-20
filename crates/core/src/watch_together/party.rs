@@ -85,6 +85,10 @@ impl PartyState {
         self.me().is_some_and(|p| p.host)
     }
 
+    pub fn is_guest(&self) -> bool {
+        self.in_room() && !self.is_host()
+    }
+
     pub fn can_control(&self) -> bool {
         self.is_host()
             || (self.me().is_some()

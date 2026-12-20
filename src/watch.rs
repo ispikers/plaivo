@@ -7,8 +7,9 @@ use futures::channel::mpsc::UnboundedSender;
 use gpui::{AppContext, Context, Entity, SharedString};
 use plaivo_core::CLIENT;
 use plaivo_core::watch_together::{
-    Connection, Event, Match, MatchState, Media, PartyState, Phase, PlayerCommand, PlayerFeed,
-    Relays, Update, WatchTogether, describe, display_name, find_copy, match_for, normalize_code,
+    Connection, Event, HOST_PICKS, Match, MatchState, Media, PartyState, Phase, PlayerCommand,
+    PlayerFeed, Relays, Update, WatchTogether, describe, display_name, find_copy, match_for,
+    normalize_code,
 };
 use std::time::{Duration, Instant};
 
@@ -124,6 +125,14 @@ impl Watch {
 
     fn can_share(&self) -> bool {
         self.creating || self.state.is_host()
+    }
+
+    pub fn refuses(&self, server: &str, key: &str) -> bool {
+        self.state.is_guest()
+            && self
+                .file
+                .as_ref()
+                .is_none_or(|(s, k)| s != server || k != key)
     }
 
     pub fn shutdown(&mut self) {
@@ -308,7 +317,7 @@ impl Plaivo {
     pub fn watch_together(&mut self, server: String, key: String, cx: &mut Context<Self>) {
         let w = &self.watch;
         if w.in_room() && !w.state.is_host() {
-            return self.toast("Only the host can choose what everyone watches.", cx);
+            return self.toast(HOST_PICKS, cx);
         }
         if !w.busy() {
             self.watch_create(cx);
@@ -333,15 +342,19 @@ impl Plaivo {
         cx: &mut Context<Self>,
     ) {
         let w = &self.watch;
-        if !w.can_share() {
+        let room_item = w
+            .file
+            .as_ref()
+            .is_some_and(|(s, k)| *s == server && *k == key)
+            || w.state
+                .media
+                .as_ref()
+                .and_then(Media::plaivo)
+                .is_some_and(|h| h.server == server && h.item == key);
+        if room_item {
             return;
         }
-        if w.state
-            .media
-            .as_ref()
-            .and_then(Media::plaivo)
-            .is_some_and(|h| h.server == server && h.item == key)
-        {
+        if !w.can_share() {
             return;
         }
         let (srv, downloads, c) = (

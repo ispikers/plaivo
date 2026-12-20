@@ -184,7 +184,9 @@ fun CardMenu(card: MenuTarget, onDismiss: () -> Unit, onChanged: () -> Unit, onD
         page = MenuPage.Main
     }
     fun player(key: String = card.key, fromStart: Boolean = false, version: Int = 0) {
-        context.startActivity(PlayerActivity.intent(context, card.server, key, fromStart, version))
+        if (!Watch.refuse(card.server, key)) {
+            context.startActivity(PlayerActivity.intent(context, card.server, key, fromStart, version))
+        }
         onDismiss()
     }
     fun run(action: Action) {

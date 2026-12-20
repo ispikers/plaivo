@@ -17,6 +17,7 @@ use futures::StreamExt;
 use gpui::{Context, ScrollStrategy, SharedString, Task, UniformListScrollHandle};
 use plaivo_core::prefs::language_label;
 use plaivo_core::trackers::{self, PlayState};
+use plaivo_core::watch_together::HOST_PICKS;
 use serde::Deserialize;
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -473,6 +474,9 @@ impl Plaivo {
         cx: &mut Context<Self>,
     ) {
         log::info!("play request {server}/{key}");
+        if self.watch.refuses(&server, &key) {
+            return self.toast(HOST_PICKS, cx);
+        }
         if version.is_none()
             && self.playing()
             && self.player.key == key

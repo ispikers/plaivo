@@ -2,9 +2,9 @@ use crate::{Plaivo, R, lock};
 use plaivo_core::plex::{Ctx, DISCOVER_ID, ItemKind, Source, resolve_playable};
 use plaivo_core::settings::Settings;
 use plaivo_core::watch_together::{
-    Connection, Control, Event, Match, MatchState, Media, Participant, PartyState, PlayerCommand,
-    PlayerFeed, Relays, Update, WatchTogether, describe, display_name, find_copy, format_code,
-    match_for, mismatch_text, normalize_code, sync_label,
+    Connection, Control, Event, HOST_PICKS, Match, MatchState, Media, Participant, PartyState,
+    PlayerCommand, PlayerFeed, Relays, Update, WatchTogether, describe, display_name, find_copy,
+    format_code, match_for, mismatch_text, normalize_code, sync_label,
 };
 use std::sync::{Arc, Mutex};
 
@@ -163,6 +163,12 @@ impl Plaivo {
         self.with_watch(|w| w.set_offset(offset_ms));
     }
 
+    pub fn watch_refusal(&self, room_item: bool) -> Option<String> {
+        let state = lock(&self.watch).as_ref()?.state.clone();
+        let guest = lock(&state).is_guest();
+        (guest && !room_item).then(|| HOST_PICKS.to_owned())
+    }
+
     pub fn watch_unavailable(&self, epoch: i64) -> Option<String> {
         let text = self.watch_media(epoch).map(|m| m.not_found_text());
         self.with_watch(|w| w.set_match(epoch, Match::UNAVAILABLE));
@@ -186,6 +192,9 @@ impl Plaivo {
     pub fn watch_share(&self, server_id: String, key: String) -> R<()> {
         if server_id == DISCOVER_ID {
             return Err("Only titles in your libraries can be watched together".into());
+        }
+        if let Some(text) = self.watch_refusal(false) {
+            return Err(text.into());
         }
         let srv = self.server(&server_id)?;
         let cx = Ctx::new(self.client.clone(), Source::Live);
