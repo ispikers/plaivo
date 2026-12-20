@@ -333,11 +333,12 @@ class PlayerActivity : ComponentActivity() {
         tracks: TrackRequest? = null,
     ) {
         val current = playback
-        if ((current?.server != server || current.key != key) && Watch.refuse(server, key)) {
+        val switching = current == null || current.server != server || current.key != key
+        if (switching && Watch.refuse(server, key)) {
             if (current == null) finish()
             return
         }
-        playback?.let { if (it.server != server || it.key != key) version = 0 }
+        if (current != null && switching) version = 0
         loading?.cancel()
         loading =
             lifecycleScope.launch {

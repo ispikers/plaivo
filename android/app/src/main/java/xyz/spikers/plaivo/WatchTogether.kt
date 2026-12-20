@@ -153,7 +153,7 @@ object Watch : WatchListener {
     }
 
     fun refuse(server: String, key: String): Boolean {
-        val text = core.watchRefusal(epochFor(server, key) != null) ?: return false
+        val text = core.watchRefusal(roomItem = epochFor(server, key) != null) ?: return false
         toast(text)
         return true
     }

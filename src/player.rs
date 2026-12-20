@@ -474,7 +474,7 @@ impl Plaivo {
         cx: &mut Context<Self>,
     ) {
         log::info!("play request {server}/{key}");
-        if self.watch.refuses(&server, &key) {
+        if !self.watch.can_start(&server, &key) {
             return self.toast(HOST_PICKS, cx);
         }
         if version.is_none()

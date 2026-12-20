@@ -127,12 +127,14 @@ impl Watch {
         self.creating || self.state.is_host()
     }
 
-    pub fn refuses(&self, server: &str, key: &str) -> bool {
-        self.state.is_guest()
-            && self
-                .file
-                .as_ref()
-                .is_none_or(|(s, k)| s != server || k != key)
+    fn is_room_file(&self, server: &str, key: &str) -> bool {
+        self.file
+            .as_ref()
+            .is_some_and(|(s, k)| s == server && k == key)
+    }
+
+    pub fn can_start(&self, server: &str, key: &str) -> bool {
+        !self.state.is_guest() || self.is_room_file(server, key)
     }
 
     pub fn shutdown(&mut self) {
@@ -342,10 +344,7 @@ impl Plaivo {
         cx: &mut Context<Self>,
     ) {
         let w = &self.watch;
-        let room_item = w
-            .file
-            .as_ref()
-            .is_some_and(|(s, k)| *s == server && *k == key)
+        let room_item = w.is_room_file(&server, &key)
             || w.state
                 .media
                 .as_ref()
