@@ -375,10 +375,13 @@ impl Plaivo {
         let (mut last_time, mut last_cache) = (0.0f64, 0.0f64);
         let device = self.audio_device();
         let [aspect, panscan] = self.settings.scale.mpv();
+        let volume = self.settings.volume.to_string();
         let opts = [
             aspect,
             panscan,
             ("audio-device", device),
+            ("volume", volume.as_str()),
+            ("mute", if self.settings.muted { "yes" } else { "no" }),
             ("wid", wid.as_str()),
             ("vo", "gpu-next"),
             ("hwdec", "auto-safe"),
@@ -455,7 +458,8 @@ impl Plaivo {
         .detach();
         self.player.host = Some(host);
         self.player.mpv = Some(mpv);
-        self.player.volume = 100.0;
+        self.player.volume = f64::from(self.settings.volume);
+        self.player.muted = self.settings.muted;
         self.player.speed = 1.0;
         self.apply_sub_style();
         Ok(())
@@ -1998,10 +2002,12 @@ impl Plaivo {
             }
             mpv::Event::Volume(v) => {
                 self.player.volume = v;
+                self.remember_volume(cx);
                 true
             }
             mpv::Event::Mute(m) => {
                 self.player.muted = m;
+                self.remember_volume(cx);
                 true
             }
             mpv::Event::Loaded => {
@@ -2306,6 +2312,16 @@ impl Plaivo {
             }
             m.set("volume", &v.to_string());
         });
+    }
+
+    fn remember_volume(&mut self, cx: &mut Context<Self>) {
+        let volume = self.player.volume.round() as u32;
+        let muted = self.player.muted;
+        if (self.settings.volume, self.settings.muted) != (volume, muted) {
+            self.settings.volume = volume;
+            self.settings.muted = muted;
+            self.save_settings_soon(cx);
+        }
     }
 
     pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {

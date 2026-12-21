@@ -93,6 +93,8 @@ pub struct Settings {
     pub quality: u32,
     pub scale: Scale,
     pub audio_device: String,
+    pub volume: u32,
+    pub muted: bool,
     pub autoplay_next: bool,
     pub autoplay_countdown: u32,
     pub stop_on_close: bool,
