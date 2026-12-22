@@ -153,7 +153,13 @@ private fun downloadScopes(kind: ItemKind) =
     }
 
 @Composable
-fun CardMenu(card: MenuTarget, onDismiss: () -> Unit, onChanged: () -> Unit, onDetails: (() -> Unit)?) {
+fun CardMenu(
+    card: MenuTarget,
+    here: Boolean,
+    onDismiss: () -> Unit,
+    onChanged: () -> Unit,
+    openDetail: (key: String) -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val actions = rememberItemActions(onChanged)
@@ -170,7 +176,7 @@ fun CardMenu(card: MenuTarget, onDismiss: () -> Unit, onChanged: () -> Unit, onD
     val first = remember { FocusRequester() }
     LaunchedEffect(card) {
         suspend fun load(cached: Boolean, watchlisted: Boolean = false) = io {
-            runCatching { core.itemMenu(card.server, card.key, cached, watchlisted) }
+            runCatching { core.itemMenu(card.server, card.key, cached, watchlisted, here) }
         }
         load(cached = true).onSuccess { menu = it }
         coroutineScope {
@@ -187,6 +193,10 @@ fun CardMenu(card: MenuTarget, onDismiss: () -> Unit, onChanged: () -> Unit, onD
         if (!Watch.refuse(card.server, key)) {
             context.startActivity(PlayerActivity.intent(context, card.server, key, fromStart, version))
         }
+        onDismiss()
+    }
+    fun details(key: String) {
+        openDetail(key)
         onDismiss()
     }
     fun run(action: Action) {
@@ -237,20 +247,6 @@ fun CardMenu(card: MenuTarget, onDismiss: () -> Unit, onChanged: () -> Unit, onD
                 m?.actions?.forEach { a ->
                     key(a) {
                         when (a) {
-                            Action.DETAILS ->
-                                onDetails?.let { details ->
-                                    SettingsRow(
-                                        a.glyph,
-                                        actionLabel(a),
-                                        "",
-                                        mod(a),
-                                        onClick = {
-                                            details()
-                                            onDismiss()
-                                        },
-                                    )
-                                }
-                            Action.SEASON -> Unit
                             Action.DOWNLOAD ->
                                 if (saved) {
                                     SettingsRow(
@@ -292,6 +288,8 @@ fun CardMenu(card: MenuTarget, onDismiss: () -> Unit, onChanged: () -> Unit, onD
                                             Action.RATE -> page = MenuPage.Rate
                                             Action.VERSIONS -> page = MenuPage.Versions
                                             Action.FILE_INFO -> page = MenuPage.Info
+                                            Action.DETAILS -> details(card.key)
+                                            Action.SEASON -> m.seasonKey?.let { details(it) }
                                             else -> run(a)
                                         }
                                     },

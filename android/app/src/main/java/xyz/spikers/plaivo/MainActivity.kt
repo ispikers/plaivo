@@ -644,9 +644,10 @@ private fun Shell(
         val here = (pages.lastOrNull() as? SubPage.Detail)?.let { it.server == card.server && it.key == card.key }
         CardMenu(
             card,
+            here = here == true,
             onDismiss = { menu = null },
             onChanged = { changes++ },
-            onDetails = if (here == true) null else ({ pages = pages + SubPage.Detail(card.server, card.key) }),
+            openDetail = { pages = pages + SubPage.Detail(card.server, it) },
         )
     }
 }

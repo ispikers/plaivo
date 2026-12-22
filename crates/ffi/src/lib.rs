@@ -328,6 +328,7 @@ pub struct EpisodeStep {
 pub struct ItemMenu {
     pub actions: Vec<Action>,
     pub trailer_key: Option<String>,
+    pub season_key: Option<String>,
     pub stars: u8,
     pub versions: Vec<InfoLine>,
     pub file_info: Vec<FileInfoLine>,
@@ -1676,13 +1677,14 @@ impl Plaivo {
         key: String,
         cached: bool,
         watchlisted: bool,
+        here: bool,
     ) -> R<ItemMenu> {
         let srv = self.server(&server_id)?;
         let it = srv.metadata(&self.ctx(cached), &key)?;
         let ctx = menu::Context {
             local: server_id != DISCOVER_ID,
-            details: it.kind == ItemKind::Episode,
-            season: false,
+            details: !here && it.kind == ItemKind::Episode,
+            season: here,
             can_rate: srv.can_rate(),
             can_download: self.downloads.get().is_some(),
             signed_in: lock(&self.account).token.is_some(),
@@ -1695,6 +1697,7 @@ impl Plaivo {
         Ok(ItemMenu {
             actions: menu::actions(&it, &ctx),
             trailer_key: it.trailer().map(str::to_owned),
+            season_key: (it.kind == ItemKind::Episode).then(|| it.parent_rating_key.clone()),
             stars: menu::stars(&it),
             versions: it
                 .media
