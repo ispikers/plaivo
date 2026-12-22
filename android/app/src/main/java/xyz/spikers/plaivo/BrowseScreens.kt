@@ -646,6 +646,7 @@ private fun JumpBar(letters: List<LetterStart>, current: () -> LetterStart?, onJ
                         if (on) Palette.text else Color.Transparent,
                         if (on) Palette.bg else Palette.text,
                         if (on) Palette.text else Palette.tint(0.16f),
+                        ringInset = (-2).dp,
                     ) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             JumpLetter(letter.letter, if (on) Palette.bg else Palette.text)

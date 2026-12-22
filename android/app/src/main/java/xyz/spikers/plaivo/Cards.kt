@@ -283,7 +283,7 @@ internal fun FocusSurface(
     color: Color,
     contentColor: Color,
     focusedColor: Color,
-    ring: Color? = Palette.text,
+    ring: Color? = contentColor,
     ringInset: Dp = 0.dp,
     outline: Color? = null,
     pressedColor: Color = focusedColor,
