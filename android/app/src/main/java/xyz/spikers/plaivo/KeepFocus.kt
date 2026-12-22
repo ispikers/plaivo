@@ -12,11 +12,17 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusEventModifierNode
+import androidx.compose.ui.focus.FocusProperties
+import androidx.compose.ui.focus.FocusPropertiesModifierNode
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusRequesterModifierNode
 import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.requestFocus
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.TraversableNode
+import androidx.compose.ui.node.findNearestAncestor
 import androidx.compose.ui.platform.InspectorInfo
 
 data class KeptFocus(val tracked: Modifier.(String, Int) -> Modifier, val restore: Modifier)
@@ -36,8 +42,10 @@ fun keepFocus(
     LaunchedEffect(keys) { keeper.settle(keys, fallback) }
     // focusRestorer() matches by compositeKeyHash, which picks the wrong card once a lazy row is recomposed
     val restore =
-        remember(restoreFrom) {
-            Modifier.focusProperties { onEnter = { if (requestedFocusDirection in restoreFrom) keeper.restore() } }
+        remember(restoreFrom, fallback) {
+            Modifier.focusProperties {
+                onEnter = { if (requestedFocusDirection in restoreFrom) keeper.restore(fallback) }
+            }
         }
     return KeptFocus(keeper.tracked, restore)
 }
@@ -46,8 +54,8 @@ private class FocusKeeper(private val keys: State<List<String>>, private val las
     private val requesters = HashMap<String, FocusRequester>()
     private var focused: Pair<String, Int>? = null
 
-    fun restore() {
-        last.value?.let(requesters::get)?.requestFocus()
+    fun restore(fallback: FocusRequester?) {
+        if (last.value?.let(requesters::get)?.requestFocus() != true) fallback?.requestFocus()
     }
 
     val tracked: Modifier.(String, Int) -> Modifier = { key, index ->
@@ -92,4 +100,58 @@ private data class Tracked(val key: String, val index: Int, val keeper: FocusKee
 private class TrackedNode(var key: String, var index: Int, var keeper: FocusKeeper) :
     Modifier.Node(), FocusEventModifierNode {
     override fun onFocusEvent(focusState: FocusState) = keeper.onFocus(key, index, focusState.hasFocus)
+}
+
+fun Modifier.restoreFromSide() = this then SideEntryElement
+
+fun Modifier.sideEntryTarget() = this then SideTargetElement
+
+private object SideEntryKey
+
+private data object SideEntryElement : ModifierNodeElement<SideEntryNode>() {
+    override fun create() = SideEntryNode()
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "restoreFromSide"
+    }
+
+    override fun update(node: SideEntryNode) = Unit
+}
+
+private class SideEntryNode :
+    Modifier.Node(), FocusPropertiesModifierNode, FocusRequesterModifierNode, TraversableNode {
+    override val traverseKey = SideEntryKey
+    var last: SideTargetNode? = null
+
+    override fun applyFocusProperties(focusProperties: FocusProperties) {
+        focusProperties.onEnter = {
+            if (requestedFocusDirection in enterFromSide && last?.requestFocus() != true)
+                this@SideEntryNode.requestFocus()
+        }
+    }
+}
+
+private data object SideTargetElement : ModifierNodeElement<SideTargetNode>() {
+    override fun create() = SideTargetNode()
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "sideEntryTarget"
+    }
+
+    override fun update(node: SideTargetNode) = Unit
+}
+
+private class SideTargetNode : Modifier.Node(), FocusEventModifierNode, FocusRequesterModifierNode {
+    private var page: SideEntryNode? = null
+
+    override fun onFocusEvent(focusState: FocusState) {
+        if (!focusState.hasFocus) return
+        page = findNearestAncestor(SideEntryKey) as? SideEntryNode
+        page?.last = this
+    }
+
+    override fun onDetach() {
+        if (page?.last === this) page?.last = null
+        page = null
+    }
 }

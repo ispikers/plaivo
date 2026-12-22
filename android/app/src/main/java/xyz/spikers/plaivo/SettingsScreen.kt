@@ -611,7 +611,7 @@ fun SettingsScreen(
     }
     key(category) {
         val title = category?.title ?: "Settings"
-        val page = Modifier.onFocusChanged { focused = it.hasFocus }
+        val page = Modifier.onFocusChanged { focused = it.hasFocus }.restoreFromSide()
         when (category) {
             null ->
                 Page(title, page) {

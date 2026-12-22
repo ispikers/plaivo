@@ -245,7 +245,7 @@ internal fun PosterSurface(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.sideEntryTarget(),
         onLongClick = onLongClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         colors =
@@ -295,7 +295,7 @@ internal fun FocusSurface(
     val idle = outline?.let { Border(BorderStroke(1.dp, it), shape = shape) } ?: Border.None
     Surface(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.sideEntryTarget(),
         onLongClick = onLongClick,
         enabled = enabled,
         shape = ClickableSurfaceDefaults.shape(shape),

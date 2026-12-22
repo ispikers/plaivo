@@ -94,7 +94,7 @@ fun LicensesScreen(onBack: () -> Unit) {
     ) {
         if (shown == null) {
             Heading("Open-source licenses")
-            LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(Modifier.restoreFromSide(), list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 itemsIndexed(items) { i, n ->
                     SettingsRow(
                         null,

@@ -113,7 +113,7 @@ private fun posterFocus(keys: List<String>, focusFirst: Boolean): KeptFocus {
     val first = remember { FocusRequester() }
     val any = keys.size > 1
     if (focusFirst) LaunchedEffect(any) { if (any) first.requestFocus() }
-    val (tracked, restore) = keepFocus(keys, restoreFrom = enterFromSide)
+    val (tracked, restore) = keepFocus(keys, first, enterFromSide)
     val item: Modifier.(String, Int) -> Modifier =
         remember(tracked) { { key, index -> (if (index == 1) focusRequester(first) else this).tracked(key, index) } }
     return KeptFocus(item, restore)

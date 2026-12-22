@@ -174,6 +174,7 @@ fun AddServerScreen(onBack: (() -> Unit)?, takeFocus: Boolean, onAdded: (name: S
     }
     Column(
         Modifier.fillMaxSize()
+            .restoreFromSide()
             .then(if (touch) Modifier.imePadding() else Modifier)
             .verticalScroll(rememberScrollState())
             .then(
@@ -288,7 +289,8 @@ fun Field(
     val cursor = SolidColor(Palette.text)
     val keyboard = KeyboardOptions(keyboardType = type, imeAction = ime, autoCorrectEnabled = false)
     val action = KeyboardActionHandler { onIme() }
-    val fieldModifier = modifier.widthIn(max = FORM_WIDTH).fillMaxWidth().onFocusChanged { focused = it.isFocused }
+    val fieldModifier =
+        modifier.sideEntryTarget().widthIn(max = FORM_WIDTH).fillMaxWidth().onFocusChanged { focused = it.isFocused }
     val decorator = TextFieldDecorator { field ->
         Box(
             Modifier.height(height)

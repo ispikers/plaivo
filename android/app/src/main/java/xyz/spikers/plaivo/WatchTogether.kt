@@ -262,6 +262,7 @@ fun WatchTogetherScreen() {
     Column(
         Modifier.fillMaxSize()
             .onFocusChanged { focused = it.hasFocus }
+            .restoreFromSide()
             .verticalScroll(rememberScrollState())
             .padding(
                 if (touch) PaddingValues(horizontal = Dims.gutter, vertical = 16.dp)

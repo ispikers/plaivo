@@ -389,7 +389,7 @@ internal fun Rails(
     val top = rows.firstOrNull()?.id
     LaunchedEffect(top) { if (rows.getOrNull(1)?.id == active) list.scrollToItem(0) }
     val rowKeys = remember(rows) { rows.map { it.id } }
-    val rowFocus = keepFocus(rowKeys, restoreFrom = enterFromSide)
+    val rowFocus = keepFocus(rowKeys, first, enterFromSide)
     val trackRow = rowFocus.tracked
     CompositionLocalProvider(LocalBringIntoViewSpec provides keepScroll) {
         LazyColumn(

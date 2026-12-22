@@ -124,7 +124,7 @@ fun DownloadsScreen(play: (server: String, key: String) -> Unit) {
         val columns = if (touch) touchColumns(maxWidth) else 0
         LazyVerticalGrid(
             columns = if (touch) GridCells.Fixed(columns) else GridCells.FixedSize(Dims.poster * scale + gap),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().restoreFromSide(),
             contentPadding =
                 if (touch) PaddingValues(Dims.gutter)
                 else PaddingValues(start = Dims.edge - 7.dp, end = Dims.edge - 7.dp, top = 28.dp, bottom = 28.dp),
