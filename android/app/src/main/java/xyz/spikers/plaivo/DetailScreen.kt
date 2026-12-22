@@ -383,8 +383,8 @@ fun DetailScreen(
                                     toggleWatched,
                                 )
                                 ActionHint(d, { hint }, Modifier.weight(1f))
-                                MediaLine(d)
                             }
+                        MediaLine(d)
                         if (!sideInfo && d.info.isNotEmpty())
                             Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 InfoRows(d)
@@ -397,7 +397,7 @@ fun DetailScreen(
                 var expanded by remember(d.key) { mutableStateOf(false) }
                 var long by remember(d.key) { mutableStateOf(false) }
                 Column(Modifier.padding(horizontal = edge)) {
-                    SectionTitle(if (isPerson) "Biography" else "Overview", top = 0.dp)
+                    SectionHeading(if (isPerson) "Biography" else "Overview", top = 0.dp)
                     Text(
                         d.summary,
                         fontSize = 16.sp,
@@ -414,7 +414,7 @@ fun DetailScreen(
         if (d.kind == ItemKind.SHOW && d.seasons.isNotEmpty()) {
             item(key = "seasons", contentType = "seasons") {
                 Column(Modifier.padding(horizontal = edge)) {
-                    SectionTitle("Episodes")
+                    SectionHeading("Episodes")
                     val labels = d.seasons.map { it.title }
                     val selected = d.seasons.indexOfFirst { it.key == chosen }
                     val pick = { i: Int -> season = d.seasons[i].key }
@@ -597,7 +597,14 @@ private fun RoundActions(
 
 @Composable
 private fun ActionHint(d: Detail, hint: () -> HeroAction?, modifier: Modifier) {
-    Text(hint()?.label(d).orEmpty(), fontSize = 13.sp, color = Palette.muted, modifier = modifier)
+    Text(
+        hint()?.label(d).orEmpty(),
+        fontSize = 13.sp,
+        color = Palette.muted,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -643,7 +650,7 @@ private fun StepButton(glyph: Glyph, label: String, key: String?, modifier: Modi
 }
 
 @Composable
-private fun SectionTitle(text: String, top: Dp = 16.dp) {
+private fun SectionHeading(text: String, top: Dp = 16.dp) {
     Text(
         text,
         fontSize = 22.sp,
@@ -835,7 +842,7 @@ private fun Shelf(
 ) {
     val (tracked, restore) = keepFocus(keys, restoreFrom = enterAcross)
     Column {
-        Box(Modifier.padding(horizontal = edge)) { SectionTitle(title) }
+        Box(Modifier.padding(horizontal = edge)) { SectionHeading(title) }
         LazyRow(
             modifier = restore,
             contentPadding = PaddingValues(horizontal = edge, vertical = 4.dp),
