@@ -38,6 +38,8 @@ Coming later: chapters and Plex Home user switching.
 | M | Mute |
 | F | Fullscreen |
 | S | Skip intro or credits |
+| Enter | Press the skip or Up next button on screen |
+| Backspace | Cancel an automatic skip or Up next |
 | N / P | Next or previous episode |
 | Esc | Close a panel, leave fullscreen, then shrink to the miniplayer |
 

@@ -144,6 +144,12 @@ impl Render for Root {
                     cx.listener(Self::player::<ToggleMute>(|app, _, cx| app.toggle_mute(cx))),
                 )
                 .on_action(cx.listener(Self::player::<SkipMarker>(|app, _, _| app.skip_marker())))
+                .on_action(cx.listener(Self::player::<AcceptPrompt>(|app, _, cx| {
+                    app.accept_prompt(cx);
+                })))
+                .on_action(cx.listener(Self::player::<CancelPrompt>(|app, _, _| {
+                    app.cancel_prompt();
+                })))
                 .on_action(cx.listener(Self::player::<NextItem>(|app, _, cx| {
                     app.play_neighbor(1, cx);
                 })))

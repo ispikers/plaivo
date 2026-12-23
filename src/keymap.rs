@@ -16,6 +16,8 @@ actions!(
         VolumeDown,
         ToggleMute,
         SkipMarker,
+        AcceptPrompt,
+        CancelPrompt,
         NextItem,
         PreviousItem
     ]
@@ -57,6 +59,8 @@ fn defaults() -> Vec<KeyBinding> {
         KeyBinding::new("m", ToggleMute, player),
         KeyBinding::new("f", ToggleFullScreen, player),
         KeyBinding::new("s", SkipMarker, player),
+        KeyBinding::new("enter", AcceptPrompt, player),
+        KeyBinding::new("backspace", CancelPrompt, player),
         KeyBinding::new("n", NextItem, player),
         KeyBinding::new("p", PreviousItem, player),
         KeyBinding::new(secondary!("c"), Copy, logs),

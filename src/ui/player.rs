@@ -959,26 +959,18 @@ impl Plaivo {
                             .child(
                                 pill("countdown-go", action, Some(glyph), true)
                                     .h(px(36.))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                    .on_click(cx.listener(|this, _, _, cx| {
                                         cx.stop_propagation();
-                                        if up_next {
-                                            this.play_up_next(cx);
-                                        } else {
-                                            this.skip_marker();
-                                            cx.notify();
-                                        }
+                                        this.accept_prompt(cx);
+                                        cx.notify();
                                     })),
                             )
                             .child(
                                 pill("countdown-cancel", "Cancel", None, false)
                                     .h(px(36.))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                    .on_click(cx.listener(|this, _, _, cx| {
                                         cx.stop_propagation();
-                                        if up_next {
-                                            this.cancel_up_next();
-                                        } else {
-                                            this.cancel_auto_skip();
-                                        }
+                                        this.cancel_prompt();
                                         cx.notify();
                                     })),
                             ),

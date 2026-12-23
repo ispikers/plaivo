@@ -1043,14 +1043,20 @@ impl Plaivo {
         Some((self.neighbor(1)?, left))
     }
 
-    pub fn play_up_next(&mut self, cx: &mut Context<Self>) {
-        if let Some(next) = self.neighbor(1) {
-            self.play_card(next, cx);
+    pub fn accept_prompt(&mut self, cx: &mut Context<Self>) {
+        if self.up_next().is_some() {
+            self.play_neighbor(1, cx);
+        } else {
+            self.skip_marker();
         }
     }
 
-    pub fn cancel_up_next(&mut self) {
-        self.player.up_next_cancelled = true;
+    pub fn cancel_prompt(&mut self) {
+        if self.up_next().is_some() {
+            self.player.up_next_cancelled = true;
+        } else if let Some((_, Some(_))) = self.active_skip() {
+            self.cancel_auto_skip();
+        }
     }
 
     fn auto_skip(&mut self, cx: &mut Context<Self>) {
@@ -1396,7 +1402,7 @@ impl Plaivo {
         })
     }
 
-    pub fn cancel_auto_skip(&mut self) {
+    fn cancel_auto_skip(&mut self) {
         let t = self.player.time;
         if let Some(s) = self
             .player
@@ -1955,7 +1961,7 @@ impl Plaivo {
                 }
                 self.auto_skip(cx);
                 if self.up_next().is_some_and(|(_, left)| left <= 0.0) {
-                    self.play_up_next(cx);
+                    self.play_neighbor(1, cx);
                 }
                 let ends = self.refresh_ends() && self.controls_shown();
                 ends || shown(self) != before
