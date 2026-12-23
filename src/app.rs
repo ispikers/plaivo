@@ -1,5 +1,6 @@
 use crate::downloads::{Downloads, Listed, State};
 use crate::images::{self, Lru};
+use crate::placement;
 use crate::player::Player;
 use crate::plex::{
     self, Client, Ctx, DISCOVER_ID, Item, ItemKind, R, SORTS, Server, Sort, Source, WATCHLIST_SORT,
@@ -20,7 +21,6 @@ use gpui::{
 };
 pub use plaivo_core::{Account, first, join};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -409,6 +409,7 @@ pub struct Plaivo {
     image_key: String,
     requested: HashMap<String, u64>,
     pub(crate) settings_save: Option<Task<()>>,
+    placement: placement::Tracker,
     failed: HashSet<String>,
     pub player: Player,
 }
@@ -731,6 +732,7 @@ impl Plaivo {
             image_key: String::new(),
             requested: HashMap::new(),
             settings_save: None,
+            placement: placement::Tracker::new(window, cx),
             failed: HashSet::new(),
             player: Player::default(),
         };
@@ -742,7 +744,11 @@ impl Plaivo {
                 // Shutdown (stop report, mpv teardown) takes a moment; with mpv gone the window would show through.
                 #[cfg(windows)]
                 if let Ok(h) = window.window_handle() {
-                    crate::video_host::hide_window(h.as_raw());
+                    let raw = h.as_raw();
+                    // Hiding can send WM_SIZE and WM_MOVE at once, which GPUI can't handle during this update.
+                    cx.foreground_executor()
+                        .spawn(async move { crate::video_host::hide_window(raw) })
+                        .detach();
                 }
                 #[cfg(target_os = "macos")]
                 cx.hide();
@@ -750,27 +756,22 @@ impl Plaivo {
                 false
             },
         );
-        // Saved once at quit, not on every resize step.
-        let placement = Rc::new(RefCell::new(crate::placement::current(window, cx)));
-        let update_placement = {
-            let placement = placement.clone();
-            move |_: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                if let Some(p) = crate::placement::current(window, cx) {
-                    *placement.borrow_mut() = Some(p);
-                }
-            }
-        };
-        cx.observe_window_bounds(window, update_placement.clone())
+        cx.observe_window_bounds(window, |this, window, cx| {
+            this.placement.bounds_changed(window, cx);
+        })
+        .detach();
+        cx.observe_window_display(window, |this, window, cx| this.placement.update(window, cx))
             .detach();
-        // A move across monitors reports bounds before GPUI updates the window's display.
-        cx.observe_window_display(window, update_placement).detach();
-        cx.on_app_quit(move |this, _| {
+        let handle = Window::window_handle(window);
+        cx.on_app_quit(move |this, cx| {
             this.report_stopped_blocking();
             this.watch.shutdown();
             this.flush_saves();
-            if let Some(p) = &*placement.borrow() {
-                crate::placement::save(p);
+            // Windows can correct a maximized window's restore position without a bounds event.
+            if let Err(e) = handle.update(cx, |_, window, cx| this.placement.update(window, cx)) {
+                log::warn!("could not read the final window placement: {e}");
             }
+            this.placement.save();
             async {}
         })
         .detach();
