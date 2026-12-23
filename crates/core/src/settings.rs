@@ -507,17 +507,19 @@ impl Settings {
         time: f64,
         duration: f64,
         credits: Option<f64>,
+        last_seek: Option<f64>,
         anchor: &mut Option<f64>,
     ) -> Option<f64> {
         let countdown = f64::from(self.autoplay_countdown.min(COUNTDOWN_MAX));
         let start = credits
-            .filter(|c| *c > 0.0)
+            .filter(|c| *c > 0.0 && last_seek.is_none_or(|to| to < *c))
             .map_or(duration, |c| c.min(duration))
             .min(duration - countdown);
         if !self.autoplay_next || duration <= countdown || time < start {
             *anchor = None;
             return None;
         }
+        *anchor = anchor.filter(|a| last_seek.is_none_or(|to| *a >= to));
         Some(countdown_left(self.autoplay_countdown, time, anchor).min(duration - time))
     }
 
@@ -1040,7 +1042,7 @@ mod tests {
             let mut anchor = None;
             times
                 .iter()
-                .map(|&t| s.up_next_in(t, 1300.0, credits, &mut anchor))
+                .map(|&t| s.up_next_in(t, 1300.0, credits, None, &mut anchor))
                 .collect::<Vec<_>>()
         };
         assert_eq!(
@@ -1089,7 +1091,34 @@ mod tests {
             ),
             [Some(30.0)]
         );
-        assert_eq!(s.up_next_in(5.0, 0.0, None, &mut None), None);
+        assert_eq!(s.up_next_in(5.0, 0.0, None, None, &mut None), None);
+    }
+
+    #[test]
+    fn seeking_into_the_credits_holds_up_next_until_the_end_of_the_file() {
+        let s = Settings {
+            autoplay_countdown: 10,
+            ..Default::default()
+        };
+        let mut anchor = None;
+        let mut left = |t, seek| s.up_next_in(t, 1300.0, Some(1200.0), seek, &mut anchor);
+        assert_eq!(left(1204.0, None), Some(10.0));
+        assert_eq!(left(1206.0, Some(1206.0)), None);
+        assert_eq!(left(1250.0, Some(1206.0)), None);
+        assert_eq!(left(1290.0, Some(1206.0)), Some(10.0));
+        assert_eq!(left(1190.0, Some(1190.0)), None);
+        assert_eq!(left(1200.0, Some(1190.0)), Some(10.0));
+        assert_eq!(left(1200.0, Some(1200.0)), None);
+        assert_eq!(left(1201.0, None), Some(10.0));
+        assert_eq!(left(1292.0, Some(1292.0)), Some(8.0));
+        let zero = Settings {
+            autoplay_countdown: 0,
+            ..s.clone()
+        };
+        assert_eq!(
+            zero.up_next_in(1250.0, 1300.0, Some(1200.0), Some(1250.0), &mut None),
+            None
+        );
     }
 
     #[test]

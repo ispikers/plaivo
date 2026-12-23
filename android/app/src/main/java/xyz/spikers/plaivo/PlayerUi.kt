@@ -190,13 +190,15 @@ fun PlayerScreen(player: PlayerActivity) {
                     SleepTimer.mode = null
                 }
                 sleepIn = sleepLeft?.let { ceil(it / 1000.0).toInt() }?.takeIf { !paused && it in 1..SLEEP_WARNING_S }
-                if (!paused) {
-                    player.autoSkip(position)?.let { hint = Glyph.FastForward to it }
-                    val left = player.upNextIn(position, duration)
-                    upNext = left?.let { ceil(it).toInt().coerceAtLeast(0) }
-                    if (left != null && left <= 0.0) player.playNext()
-                } else if (player.upNextCancelled) {
-                    upNext = null
+                when {
+                    scrub != null -> upNext = null
+                    !paused -> {
+                        player.autoSkip(position)?.let { hint = Glyph.FastForward to it }
+                        val left = player.upNextIn(position, duration)
+                        upNext = left?.let { ceil(it).toInt().coerceAtLeast(0) }
+                        if (left != null && left <= 0.0) player.playNext()
+                    }
+                    player.upNextCancelled -> upNext = null
                 }
                 delay(250.milliseconds)
             }

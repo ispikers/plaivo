@@ -31,6 +31,7 @@ const HOME_REFRESH: Duration = Duration::from_secs(120);
 const CACHE_RENDER: Duration = Duration::from_millis(250);
 const ENDS_DRIFT: Duration = Duration::from_secs(2);
 const SESSION_SYNC_SECS: f64 = 5.0;
+const MAX_TICK_GAP: f64 = 2.0;
 const SESSION_POSTER: (u32, u32) = (400, 600);
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -174,6 +175,7 @@ pub struct Player {
     pub media: Media,
     pub skips: Vec<Skip>,
     credits: Option<f64>,
+    last_seek: Option<f64>,
     up_next_cancelled: bool,
     up_next_anchor: Option<f64>,
     advancing: bool,
@@ -564,6 +566,7 @@ impl Plaivo {
             && self.player.key == key
             && self.player.server.as_ref().is_some_and(|s| s.id == server)
         {
+            self.player.last_seek = None;
             self.seek_to(0.0);
             return self.expand_player(cx);
         }
@@ -1029,22 +1032,32 @@ impl Plaivo {
         p.switching = false;
     }
 
-    pub fn up_next(&mut self) -> Option<(Card, f64)> {
-        if self.watch_following() {
+    fn up_next_left(&mut self) -> Option<f64> {
+        if self.view.seek_drag.is_some() || self.watch_following() {
             return None;
         }
         let p = &mut self.player;
         if p.up_next_cancelled || p.advancing {
             return None;
         }
-        let left =
-            self.settings
-                .up_next_in(p.time, p.duration, p.credits, &mut p.up_next_anchor)?;
+        let left = self.settings.up_next_in(
+            p.time,
+            p.duration,
+            p.credits,
+            p.last_seek,
+            &mut p.up_next_anchor,
+        )?;
+        let next = self.queue_index()? + 1;
+        (next < self.player.queue.len()).then_some(left)
+    }
+
+    pub fn up_next(&mut self) -> Option<(Card, f64)> {
+        let left = self.up_next_left()?;
         Some((self.neighbor(1)?, left))
     }
 
     pub fn accept_prompt(&mut self, cx: &mut Context<Self>) {
-        if self.up_next().is_some() {
+        if self.up_next_left().is_some() {
             self.play_neighbor(1, cx);
         } else {
             self.skip_marker();
@@ -1052,15 +1065,19 @@ impl Plaivo {
     }
 
     pub fn cancel_prompt(&mut self) {
-        if self.up_next().is_some() {
+        if self.up_next_left().is_some() {
             self.player.up_next_cancelled = true;
-        } else if let Some((_, Some(_))) = self.active_skip() {
-            self.cancel_auto_skip();
+        } else if let Some((i, Some(_))) = self.active_skip_index() {
+            self.player.skips[i].auto = false;
         }
     }
 
+    fn can_auto_skip(&self) -> bool {
+        self.view.seek_drag.is_none() && (!self.watch_holds() || self.watch_controls())
+    }
+
     fn auto_skip(&mut self, cx: &mut Context<Self>) {
-        if self.watch_holds() && !self.watch_controls() {
+        if !self.can_auto_skip() {
             return;
         }
         let t = self.player.time;
@@ -1392,36 +1409,29 @@ impl Plaivo {
         }
     }
 
-    pub fn active_skip(&self) -> Option<(&Skip, Option<f64>)> {
+    fn active_skip_index(&self) -> Option<(usize, Option<f64>)> {
         let t = self.player.time;
-        let skipping = !self.watch_holds() || self.watch_controls();
-        self.player.skips.iter().find_map(|s| match s.auto {
-            false => skip_button_shown(t, s.start, s.end).then_some((s, None)),
+        let skipping = self.can_auto_skip();
+        let mut skips = self.player.skips.iter().enumerate();
+        skips.find_map(|(i, s)| match s.auto {
+            false => skip_button_shown(t, s.start, s.end).then_some((i, None)),
             true => (skipping && auto_skip_notice_shown(t, s.notice, s.at, s.end))
-                .then_some((s, Some(s.at - t))),
+                .then_some((i, Some(s.at - t))),
         })
     }
 
-    fn cancel_auto_skip(&mut self) {
-        let t = self.player.time;
-        if let Some(s) = self
-            .player
-            .skips
-            .iter_mut()
-            .find(|s| s.auto && t >= s.notice && t < s.at)
-        {
-            s.auto = false;
-        }
+    pub fn active_skip(&self) -> Option<(&Skip, Option<f64>)> {
+        self.active_skip_index()
+            .map(|(i, left)| (&self.player.skips[i], left))
     }
 
     pub fn skip_marker(&mut self) {
-        let Some((end, pending)) = self.active_skip().map(|(s, left)| (s.end, left.is_some()))
-        else {
+        let Some((i, _)) = self.active_skip_index() else {
             return;
         };
-        if pending {
-            self.cancel_auto_skip();
-        }
+        let s = &mut self.player.skips[i];
+        s.auto = false;
+        let end = s.end;
         self.player.time = end;
         self.seek_to(end);
     }
@@ -1660,6 +1670,7 @@ impl Plaivo {
         p.media = Media::default();
         p.skips.clear();
         p.credits = None;
+        p.last_seek = None;
         p.up_next_cancelled = false;
         p.up_next_anchor = None;
         p.advancing = false;
@@ -1946,11 +1957,12 @@ impl Plaivo {
                         this.controls_shown().then_some(this.player.time as u64),
                         this.active_skip()
                             .map(|(_, left)| left.map(|l| l.ceil() as u64)),
-                        this.up_next().map(|(_, left)| left.max(0.).ceil() as u64),
+                        this.up_next_left().map(|left| left.max(0.).ceil() as u64),
                     )
                 };
                 let before = shown(self);
                 let second = self.player.time as u64;
+                let played = played_on(self.player.time, t);
                 self.player.time = t;
                 if self.player.mini && t as u64 != second {
                     cx.emit(crate::ui::shell::MiniTick);
@@ -1959,9 +1971,11 @@ impl Plaivo {
                 if (t - self.player.session_synced).abs() >= SESSION_SYNC_SECS {
                     self.sync_session();
                 }
-                self.auto_skip(cx);
-                if self.up_next().is_some_and(|(_, left)| left <= 0.0) {
-                    self.play_neighbor(1, cx);
+                if played {
+                    self.auto_skip(cx);
+                    if self.up_next_left().is_some_and(|left| left <= 0.0) {
+                        self.play_neighbor(1, cx);
+                    }
                 }
                 let ends = self.refresh_ends() && self.controls_shown();
                 ends || shown(self) != before
@@ -2274,11 +2288,12 @@ impl Plaivo {
     }
 
     pub fn jump_to(&mut self, t: f64) {
-        self.cancel_auto_skips_at(t);
+        self.user_seeked(t);
         self.seek_to(t);
     }
 
-    fn cancel_auto_skips_at(&mut self, t: f64) {
+    fn user_seeked(&mut self, t: f64) {
+        self.player.last_seek = Some(t);
         for s in &mut self.player.skips {
             if seek_cancels_auto_skip(t, s.start, s.end, s.at) {
                 s.auto = false;
@@ -2287,7 +2302,7 @@ impl Plaivo {
     }
 
     pub fn seek_by(&mut self, d: f64) {
-        self.cancel_auto_skips_at(self.player.time + d);
+        self.user_seeked(self.player.time + d);
         if self.watch_holds() {
             return self.seek_to(self.player.time + d);
         }
@@ -2576,6 +2591,11 @@ impl Plaivo {
     }
 }
 
+// A position queued before a seek arrives after it, so a jump can be stale and must not trigger anything.
+fn played_on(last: f64, t: f64) -> bool {
+    (0.0..MAX_TICK_GAP).contains(&(t - last))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2615,6 +2635,24 @@ mod tests {
         };
         let (_, s) = remote_tracks(&srv, &media(), t, picks);
         (s.aid, s.sid, s.pending_sub)
+    }
+
+    #[test]
+    fn only_steady_playback_can_trigger_a_skip_or_the_next_episode() {
+        let acts = |ticks: &[f64]| -> Vec<bool> {
+            ticks.windows(2).map(|w| played_on(w[0], w[1])).collect()
+        };
+        assert_eq!(acts(&[75.0, 75.25, 75.75]), [true, true]);
+        let released_at = 1200.0;
+        assert_eq!(
+            acts(&[released_at, 75.0, 1200.25, 1200.5]),
+            [false, false, true]
+        );
+        let released_at = 30.0;
+        assert_eq!(
+            acts(&[released_at, 75.0, 30.25, 30.5]),
+            [false, false, true]
+        );
     }
 
     #[test]

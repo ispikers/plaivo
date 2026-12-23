@@ -159,6 +159,7 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var sessionPlayer: SessionPlayer
     private var session: MediaSession? = null
     private var upNextAnchor: ULong? = null
+    private var lastSeek: ULong? = null
     val autoSkipped = mutableStateListOf<Int>()
 
     private var queueShow: String? = null
@@ -385,6 +386,7 @@ class PlayerActivity : ComponentActivity() {
                 advancing = false
                 upNextCancelled = false
                 upNextAnchor = null
+                lastSeek = null
                 autoSkipped.clear()
                 firstFrame = false
                 exo.setMediaItem(mediaItem(p), startAt ?: p.startMs.toLong())
@@ -548,7 +550,8 @@ class PlayerActivity : ComponentActivity() {
             upNextAnchor = null
             return null
         }
-        val next = core.upNextIn(positionMs.coerceAtLeast(0).toULong(), durationMs.toULong(), credits, upNextAnchor)
+        val position = positionMs.coerceAtLeast(0).toULong()
+        val next = core.upNextIn(position, durationMs.toULong(), credits, lastSeek, upNextAnchor)
         upNextAnchor = next?.anchorMs
         return next?.leftS
     }
@@ -586,7 +589,9 @@ class PlayerActivity : ComponentActivity() {
     }
 
     fun jumpTo(ms: Long) {
-        playback?.markers?.forEachIndexed { i, m -> if (seekCancelsAutoSkip(m, ms.toULong())) cancelAutoSkip(i) }
+        val to = ms.toULong()
+        lastSeek = to
+        playback?.markers?.forEachIndexed { i, m -> if (seekCancelsAutoSkip(m, to)) cancelAutoSkip(i) }
         seekTo(ms)
     }
 

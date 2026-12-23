@@ -1071,6 +1071,7 @@ impl Plaivo {
         time_ms: u64,
         duration_ms: u64,
         credits_ms: Option<u64>,
+        last_seek_ms: Option<u64>,
         anchor_ms: Option<u64>,
     ) -> Option<UpNext> {
         let mut anchor = anchor_ms.map(secs);
@@ -1078,11 +1079,12 @@ impl Plaivo {
             secs(time_ms),
             secs(duration_ms),
             credits_ms.map(secs),
+            last_seek_ms.map(secs),
             &mut anchor,
         )?;
         Some(UpNext {
             left_s,
-            anchor_ms: anchor.map_or(time_ms, |a| (a * 1000.0) as u64),
+            anchor_ms: anchor.map_or(time_ms, |a| (a * 1000.0).round() as u64),
         })
     }
 
