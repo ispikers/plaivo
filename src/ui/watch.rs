@@ -3,7 +3,8 @@ use crate::ui::settings::{note, toggle_row};
 use crate::ui::theme::{self, Icon};
 use crate::ui::widgets::{icon, pill, row, scroll_handle, scrollbar, section};
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px,
+    AnyElement, ClipboardItem, ClipboardKind, Context, Div, FontWeight, SharedString, Window, div,
+    prelude::*, px,
 };
 use plaivo_core::watch_together::{
     Connection, HOST_SETS_ROOM, MatchState, Media, format_code, mismatch_text, on_off, sync_label,
@@ -220,9 +221,10 @@ impl Plaivo {
                             .child(
                                 pill("watch-copy", "Copy code", Some(Icon::Copy), false).on_click(
                                     move |_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            copy.clone(),
-                                        ));
+                                        cx.write_clipboard(
+                                            ClipboardKind::Standard,
+                                            ClipboardItem::new_string(copy.clone()),
+                                        );
                                     },
                                 ),
                             )

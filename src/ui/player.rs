@@ -202,6 +202,7 @@ impl Plaivo {
         let notches = match ev.delta {
             ScrollDelta::Lines(d) if d.y.abs() > d.x.abs() => d.y / wheel_lines_per_notch(),
             ScrollDelta::Pixels(d) if d.y.abs() > d.x.abs() => f32::from(d.y) / WHEEL_PX_PER_NOTCH,
+            ScrollDelta::Pages(d) if d.y.abs() > d.x.abs() => d.y,
             _ => return,
         };
         let acc = &mut self.view.volume_wheel;

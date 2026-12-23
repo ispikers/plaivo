@@ -6,7 +6,7 @@ use crate::ui::widgets::{icon, overlay_button, pill, scrollbar, skeleton};
 use gpui::{
     AnyElement, Context, Div, ElementId, FontWeight, MouseButton, MouseDownEvent, MouseUpEvent,
     ObjectFit, ScrollEvent, ScrollHandle, SharedString, Stateful, Window, div, img,
-    linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
+    linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size,
 };
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -403,7 +403,7 @@ impl Plaivo {
     }
 
     fn hero_wheel(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
-        let d = ev.delta.pixel_delta(px(20.));
+        let d = ev.delta.pixel_delta(px(20.), size(px(SWIPE), px(SWIPE)));
         let (dx, dy) = (f32::from(d.x), f32::from(d.y));
         if !ev.modifiers.shift && dy.abs() >= dx.abs() {
             return;

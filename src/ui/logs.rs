@@ -4,8 +4,8 @@ use crate::ui::licenses::header;
 use crate::ui::theme::{self, Icon};
 use crate::ui::widgets::{list_with_scrollbar, pill};
 use gpui::{
-    AnyElement, ClipboardItem, Context, HighlightStyle, Hsla, MouseButton, MouseDownEvent,
-    MouseMoveEvent, StyledText, div, hsla, prelude::*, px, uniform_list,
+    AnyElement, ClipboardItem, ClipboardKind, Context, HighlightStyle, Hsla, MouseButton,
+    MouseDownEvent, MouseMoveEvent, StyledText, div, hsla, prelude::*, px, uniform_list,
 };
 use std::ops::Range;
 
@@ -108,7 +108,10 @@ impl Plaivo {
             .log_selection
             .map_or(0..usize::MAX, |(a, b)| a.min(b)..a.max(b) + 1);
         let lines: Vec<String> = logging::lines(range).into_iter().map(|(_, l)| l).collect();
-        cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+        cx.write_clipboard(
+            ClipboardKind::Standard,
+            ClipboardItem::new_string(lines.join("\n")),
+        );
         self.toast(format!("Copied {} lines", lines.len()), cx);
     }
 }

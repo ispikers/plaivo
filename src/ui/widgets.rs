@@ -248,11 +248,12 @@ const GLIDE_TAU: Duration = Duration::from_millis(60);
 
 const PX_PER_LINE: f32 = 100. / 3.;
 
-fn notch_px(delta: &ScrollDelta) -> Option<f32> {
+fn notch_px(delta: &ScrollDelta, page: f32) -> Option<f32> {
     match delta {
         ScrollDelta::Lines(d) if d.y.abs() > d.x.abs() && notch_sized(d.y) => {
             Some(d.y * PX_PER_LINE)
         }
+        ScrollDelta::Pages(d) if d.y.abs() > d.x.abs() && d.y.abs() >= 1. => Some(d.y * page),
         _ => None,
     }
 }
@@ -392,7 +393,7 @@ pub fn scrollbar(handle: &ScrollHandle) -> impl IntoElement {
                 if phase != DispatchPhase::Capture {
                     return;
                 }
-                let notch = notch_px(&e.delta);
+                let notch = notch_px(&e.delta, wheel.bounds().size.height.as_f32());
                 if notch.is_some() || gliding(&wheel) {
                     let before = f32::from(wheel.offset().y);
                     let wheel = wheel.clone();
@@ -960,6 +961,14 @@ mod tests {
         assert_eq!(press("enter"), Typed::Picked(2));
         assert_eq!(press("ctrl-a"), Typed::Ignored);
         assert_eq!(press("1"), Typed::Ignored);
+    }
+
+    #[test]
+    fn page_wheel_notches_glide_one_viewport() {
+        let pages = |x, y| ScrollDelta::Pages(point(x, y));
+        assert_eq!(notch_px(&pages(0., -1.), 600.), Some(-600.));
+        assert_eq!(notch_px(&pages(0., 0.25), 600.), None);
+        assert_eq!(notch_px(&pages(1., 0.), 600.), None);
     }
 
     #[test]
