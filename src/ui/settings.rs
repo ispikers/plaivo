@@ -27,13 +27,14 @@ const MPV_INFO: &str = concat!(
     env!("PLAIVO_FFMPEG_VERSION"),
     " · LGPL-2.1-or-later"
 );
-const CATEGORIES: [Category; 8] = [
+const CATEGORIES: [Category; 9] = [
     Category::General,
     Category::Appearance,
     Category::Playback,
     Category::Audio,
     Category::Services,
     Category::Downloads,
+    Category::Shortcuts,
     Category::Advanced,
     Category::About,
 ];
@@ -97,6 +98,7 @@ impl Plaivo {
             Category::Audio => self.languages_summary(),
             Category::Downloads => self.download_summary(),
             Category::Services => self.services.summary(),
+            Category::Shortcuts => "Keys for the player and the rest of the app".into(),
             Category::Libraries
             | Category::AudioLanguage
             | Category::SubtitleLanguage
@@ -609,6 +611,7 @@ impl Plaivo {
             Some(Category::PlaybackOverride) => self.render_playback_override(cx),
             Some(Category::Downloads) => self.render_download_settings(cx),
             Some(Category::Services) => self.render_services(cx),
+            Some(Category::Shortcuts) => self.render_shortcuts(cx),
             Some(Category::Advanced) => self.render_advanced_settings(cx),
             Some(Category::About) => div()
                 .flex()
@@ -716,6 +719,7 @@ impl Category {
             Category::PlaybackOverride => "Playback override",
             Category::Downloads => "Downloads",
             Category::Services => "Services",
+            Category::Shortcuts => "Keyboard shortcuts",
             Category::Advanced => "Advanced",
             Category::About => "About",
         }
@@ -732,6 +736,7 @@ impl Category {
             | Category::LanguageOverride => Icon::Subtitles,
             Category::Downloads => Icon::Download,
             Category::Services => Icon::Check,
+            Category::Shortcuts => Icon::Keyboard,
             Category::Advanced => Icon::Build,
             Category::About => Icon::Info,
         }

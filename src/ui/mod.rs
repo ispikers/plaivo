@@ -14,6 +14,7 @@ mod player;
 pub mod services;
 pub mod settings;
 pub mod shell;
+mod shortcuts;
 mod subtitle_search;
 pub mod theme;
 mod updates;

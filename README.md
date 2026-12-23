@@ -43,7 +43,7 @@ Coming later: chapters and Plex Home user switching.
 | N / P | Next or previous episode |
 | Esc | Close a panel, leave fullscreen, then shrink to the miniplayer |
 
-Seek lengths and what Esc does can be changed in Settings.
+Settings → Keyboard shortcuts shows these in the app. Seek lengths and what Esc does can be changed in Settings → Playback.
 
 ## Troubleshooting
 

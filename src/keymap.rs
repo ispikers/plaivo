@@ -26,7 +26,7 @@ actions!(
 pub const PLAYER: &str = "Player";
 pub const LOGS: &str = "Logs";
 
-const MAC: bool = cfg!(target_os = "macos");
+pub const MAC: bool = cfg!(target_os = "macos");
 
 macro_rules! secondary {
     ($key:literal) => {
@@ -42,7 +42,7 @@ pub fn install(cx: &mut App) {
     cx.bind_keys(defaults());
 }
 
-fn defaults() -> Vec<KeyBinding> {
+pub(crate) fn defaults() -> Vec<KeyBinding> {
     let player = Some(PLAYER);
     let logs = Some(LOGS);
     let text = Some(input::CONTEXT);

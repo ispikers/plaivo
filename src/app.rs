@@ -92,6 +92,7 @@ pub enum Category {
     PlaybackOverride,
     Downloads,
     Services,
+    Shortcuts,
     Advanced,
     About,
 }
