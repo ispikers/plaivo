@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.allCaps
 import androidx.compose.foundation.text.input.maxLengthTrim
@@ -273,18 +275,34 @@ fun WatchTogetherScreen() {
         Heading("Watch Together")
         when {
             s != null && Watch.inRoom -> {
-                Text("Room code", fontSize = 13.sp, color = Palette.muted)
-                Text(
-                    s.displayCode,
-                    fontSize = if (touch) 44.sp else 64.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Palette.text,
-                    letterSpacing = 6.sp,
-                )
-                Note(
-                    if (connection == WatchConnection.RECONNECTING) "Reconnecting…"
-                    else "Friends join with this code in Plaivo or Plezy."
-                )
+                val roomCode: @Composable (Modifier) -> Unit = { m ->
+                    Column(m, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Room code", fontSize = 13.sp, color = Palette.muted)
+                        Text(
+                            s.displayCode,
+                            fontSize = if (touch) 44.sp else 64.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Palette.text,
+                            letterSpacing = 6.sp,
+                        )
+                        Note(
+                            if (connection == WatchConnection.RECONNECTING) "Reconnecting…"
+                            else "Friends join with this code in Plaivo or Plezy."
+                        )
+                    }
+                }
+                if (touch) roomCode(Modifier)
+                else
+                    FocusSurface(
+                        {},
+                        Modifier.focusRequester(anchor).fillMaxWidth(),
+                        RoundedCornerShape(12.dp),
+                        Palette.surface,
+                        Palette.text,
+                        Palette.tint(0.12f),
+                    ) {
+                        roomCode(Modifier.padding(16.dp))
+                    }
                 SectionTitle("Watching")
                 val media = s.media
                 if (media == null) {
@@ -387,7 +405,7 @@ fun WatchTogetherScreen() {
                 if (s.host) {
                     SettingsRow(Glyph.Close, "End room", "Closes the room for everyone.", onClick = core::watchEnd)
                 }
-                SettingsRow(Glyph.Logout, "Leave room", "", Modifier.focusRequester(anchor), onClick = core::watchLeave)
+                SettingsRow(Glyph.Logout, "Leave room", "", onClick = core::watchLeave)
             }
             connection == WatchConnection.CONNECTING -> {
                 Note("Connecting…")
