@@ -32,7 +32,6 @@ pub const PAGE: usize = 120;
 const IMAGE_BUDGET: usize = 192 << 20;
 const PLAYER_IMAGE_BUDGET: usize = 48 << 20;
 const LIBRARY_CACHE: usize = 4;
-const SUGGESTIONS: usize = 40;
 const SPLASH_TIMEOUT: Duration = Duration::from_secs(10);
 const PROBE_WAIT: Duration = Duration::from_millis(1500);
 pub const IMAGE_FADE: Duration = Duration::from_millis(300);
@@ -2192,15 +2191,8 @@ impl Plaivo {
         for (hub, (_, source)) in self.hubs.iter_mut().zip(&rows) {
             hub.source = source.to_string().into();
         }
-        let mut seen = HashSet::new();
-        self.suggestions = rows
-            .iter()
-            .flat_map(|(h, _)| h.hub.metadata.iter().map(|it| (h.server.as_str(), it)))
-            .filter(|(server, it)| {
-                matches!(it.kind, ItemKind::Movie | ItemKind::Show)
-                    && seen.insert((*server, it.rating_key.as_str()))
-            })
-            .take(SUGGESTIONS)
+        self.suggestions = plex::pick_suggestions(&rows)
+            .into_iter()
             .map(|(server, it)| card_for(it, false, server, &prefs))
             .collect();
         self.home_error = None;

@@ -81,6 +81,7 @@ import uniffi.plaivo_ffi.ServerInfo
 import uniffi.plaivo_ffi.SignIn as Pin
 import uniffi.plaivo_ffi.cardScale
 import uniffi.plaivo_ffi.discoverId
+import uniffi.plaivo_ffi.rememberSearch
 
 class MainActivity : ComponentActivity() {
     private var resumes by mutableIntStateOf(0)
@@ -417,6 +418,14 @@ private fun Shell(
     val libraryScreen: @Composable (Section) -> Unit = { lib ->
         key(lib.id) { LibraryScreen(lib, libTab, { libTab = it }, open) { row -> openRow(lib.server, row) } }
     }
+    val searchScreen: @Composable () -> Unit = {
+        SearchScreen(
+            settings.recentSearches,
+            homeRows.suggestions,
+            onSearched = { query -> settings = editSettings { rememberSearch(it, query) } },
+            open = open,
+        )
+    }
     val signOut: () -> Unit = {
         scope.launch {
             io { core.signOut() }
@@ -552,7 +561,7 @@ private fun Shell(
                             ) {
                                 screen = Screen.Downloads
                             }
-                        Screen.Search -> SearchScreen(open)
+                        Screen.Search -> searchScreen()
                         Screen.Watchlist -> WatchlistScreen(open)
                         Screen.Downloads -> DownloadsScreen(play)
                         Screen.WatchTogether -> WatchTogetherScreen()
@@ -625,7 +634,7 @@ private fun Shell(
                                     }
                                 is SubPage.Collection -> CollectionScreen(p.server, p.key, p.title, open)
                                 SubPage.WatchTogether -> WatchTogetherScreen()
-                                SubPage.Search -> SearchScreen(open)
+                                SubPage.Search -> searchScreen()
                                 SubPage.AddServer ->
                                     AddServerScreen(
                                         onBack = { pages = pages.take(i) },

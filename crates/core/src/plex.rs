@@ -1079,18 +1079,30 @@ impl From<User> for PlexUser {
 }
 
 const HERO_MAX: usize = 6;
+const SUGGESTIONS: usize = 40;
 
-pub fn pick_hero<'a>(hubs: &[(&'a LibraryHub, &str)]) -> Vec<(&'a str, &'a Item)> {
+fn pick_titles<'a>(
+    hubs: &[(&'a LibraryHub, &str)],
+    max: usize,
+    keep: impl Fn(&Item) -> bool,
+) -> Vec<(&'a str, &'a Item)> {
     let mut seen = HashSet::new();
     hubs.iter()
         .flat_map(|&(h, _)| h.hub.metadata.iter().map(|it| (h.server.as_str(), it)))
-        .filter(|(_, it)| {
-            !first(&[&it.art, &it.grandparent_art]).is_empty()
-                && matches!(it.kind, ItemKind::Movie | ItemKind::Show)
-        })
+        .filter(|(_, it)| matches!(it.kind, ItemKind::Movie | ItemKind::Show) && keep(it))
         .filter(|&(server, it)| seen.insert((server, it.rating_key.as_str())))
-        .take(HERO_MAX)
+        .take(max)
         .collect()
+}
+
+pub fn pick_hero<'a>(hubs: &[(&'a LibraryHub, &str)]) -> Vec<(&'a str, &'a Item)> {
+    pick_titles(hubs, HERO_MAX, |it| {
+        !first(&[&it.art, &it.grandparent_art]).is_empty()
+    })
+}
+
+pub fn pick_suggestions<'a>(hubs: &[(&'a LibraryHub, &str)]) -> Vec<(&'a str, &'a Item)> {
+    pick_titles(hubs, SUGGESTIONS, |_| true)
 }
 
 #[derive(Clone, Default)]
@@ -3770,7 +3782,7 @@ mod tests {
     }
 
     #[test]
-    fn hero_takes_movies_and_shows_with_art_in_row_order() {
+    fn hero_and_suggestions_take_movies_and_shows_in_row_order() {
         let it = |key: &str, kind: ItemKind, art: &str| Item {
             rating_key: key.into(),
             kind,
@@ -3818,6 +3830,15 @@ mod tests {
             ]
         );
         assert!(pick_hero(&[]).is_empty());
+        let suggested: Vec<(&str, &str)> = pick_suggestions(&rows)
+            .iter()
+            .take(4)
+            .map(|(s, i)| (*s, i.rating_key.as_str()))
+            .collect();
+        assert_eq!(
+            suggested,
+            [("a", "m2"), ("a", "bare"), ("b", "m2"), ("a", "s0")]
+        );
     }
 
     #[test]

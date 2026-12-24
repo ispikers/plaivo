@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -43,6 +44,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -84,6 +86,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
@@ -670,7 +673,7 @@ private fun Status(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun Chips(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     if (LocalTouch.current) return FilterChips(labels, selected, onSelect)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         labels.forEachIndexed { i, label ->
             val on = i == selected
             FocusSurface(
@@ -829,7 +832,30 @@ private fun searchStatus(searching: Boolean, query: String, results: List<MediaC
     }
 
 @Composable
-fun SearchScreen(play: (MediaCard) -> Unit) {
+private fun SearchHeader(
+    query: String,
+    recent: List<String>,
+    status: String,
+    suggested: Boolean,
+    onPick: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // on TV the picked chip holds focus, so the chips can't disappear once there is a query
+        if (recent.isNotEmpty() && (query.isEmpty() || !LocalTouch.current)) {
+            SectionTitle("Recent searches")
+            Chips(recent, recent.indexOf(query)) { onPick(recent[it]) }
+        }
+        if (suggested) SectionTitle("Suggested for you") else if (status.isNotEmpty()) Status(status)
+    }
+}
+
+@Composable
+fun SearchScreen(
+    recent: List<String>,
+    suggestions: List<MediaCard>,
+    onSearched: (String) -> Unit,
+    open: (MediaCard) -> Unit,
+) {
     val query = rememberTextFieldState()
     var results by remember { mutableStateOf<List<MediaCard>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
@@ -842,18 +868,36 @@ fun SearchScreen(play: (MediaCard) -> Unit) {
                     results = emptyList()
                     return@collectLatest
                 }
-                delay(SEARCH_DEBOUNCE)
                 searching = true
-                results = io { core.search(q) }
+                delay(SEARCH_DEBOUNCE)
+                // cancelling io {} waits for the blocking call, which would hold up the next search
+                results = background.async { io { core.search(q) } }.await()
                 searching = false
             }
     }
-    val status = searchStatus(searching, query.text.toString(), results)
-    if (LocalTouch.current) return TouchSearch(query, results, status, play)
+    val typed = query.text.trim().toString()
+    val cards = if (typed.isEmpty()) suggestions else results
+    val keyboard = LocalSoftwareKeyboardController.current
+    val header: @Composable () -> Unit = {
+        SearchHeader(
+            typed,
+            recent,
+            searchStatus(searching, typed, results),
+            suggested = typed.isEmpty() && suggestions.isNotEmpty(),
+        ) {
+            query.setTextAndPlaceCursorAtEnd(it)
+            keyboard?.hide()
+        }
+    }
+    val openCard = { card: MediaCard ->
+        if (typed.isNotEmpty()) onSearched(typed)
+        open(card)
+    }
+    if (LocalTouch.current) return TouchSearch(query, cards, header, openCard)
     PosterGrid(
-        results,
-        remember(results) { cardKeys(results) },
-        play,
+        cards,
+        remember(cards) { cardKeys(cards) },
+        openCard,
         header = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 BasicTextField(
@@ -882,20 +926,25 @@ fun SearchScreen(play: (MediaCard) -> Unit) {
                             GlyphIcon(Glyph.Search, 20.dp, Palette.muted)
                             Box(Modifier.weight(1f)) {
                                 if (query.text.isEmpty())
-                                    Text("Search your libraries", fontSize = 16.sp, color = Palette.muted)
+                                    Text("Search movies and shows", fontSize = 16.sp, color = Palette.muted)
                                 field()
                             }
                         }
                     },
                 )
-                if (status.isNotEmpty()) Text(status, fontSize = 13.sp, color = Palette.muted)
+                header()
             }
         },
     )
 }
 
 @Composable
-private fun TouchSearch(query: TextFieldState, results: List<MediaCard>, status: String, play: (MediaCard) -> Unit) {
+private fun TouchSearch(
+    query: TextFieldState,
+    cards: List<MediaCard>,
+    header: @Composable () -> Unit,
+    open: (MediaCard) -> Unit,
+) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) {
@@ -909,20 +958,13 @@ private fun TouchSearch(query: TextFieldState, results: List<MediaCard>, status:
                 Modifier.fillMaxWidth()
                     .padding(start = Dims.gutter, end = Dims.gutter, top = 12.dp)
                     .focusRequester(focus),
-            placeholder = { M3Text("Search your libraries") },
+            placeholder = { M3Text("Search movies and shows") },
             leadingIcon = { GlyphIcon(Glyph.Search, 20.dp, Palette.muted) },
             lineLimits = TextFieldLineLimits.SingleLine,
             shape = CircleShape,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             onKeyboardAction = { keyboard?.hide() },
         )
-        Box(Modifier.weight(1f)) {
-            PosterGrid(
-                results,
-                remember(results) { cardKeys(results) },
-                play,
-                header = { if (status.isNotEmpty()) Status(status) },
-            )
-        }
+        Box(Modifier.weight(1f)) { PosterGrid(cards, remember(cards) { cardKeys(cards) }, open, header) }
     }
 }

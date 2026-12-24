@@ -580,6 +580,7 @@ pub struct Row {
 pub struct Home {
     pub rows: Vec<Row>,
     pub hero: Vec<Card>,
+    pub suggestions: Vec<Card>,
 }
 
 #[derive(uniffi::Enum)]
@@ -1226,12 +1227,16 @@ impl Plaivo {
         let arranged = plex::arrange_home(&all, &order, &settings);
         let prefs = self.card_prefs();
         let find = |id: &str| servers.iter().find(|s| s.id == id);
-        let mut titles = HashSet::new();
-        Ok(Home {
-            hero: plex::pick_hero(&arranged)
+        let cards = |picked: Vec<(&str, &Item)>| {
+            picked
                 .into_iter()
                 .filter_map(|(id, it)| Some(card(find(id)?, it, false, &prefs)))
-                .collect(),
+                .collect()
+        };
+        let mut titles = HashSet::new();
+        Ok(Home {
+            hero: cards(plex::pick_hero(&arranged)),
+            suggestions: cards(plex::pick_suggestions(&arranged)),
             rows: arranged
                 .iter()
                 .filter(|(h, source)| titles.insert((h.hub.title.as_str(), *source)))
@@ -1781,12 +1786,17 @@ impl Plaivo {
         let mut servers = self.active_servers();
         servers.retain(|s| !plaivo_core::plex::is_down(&s.id));
         let ctx = Ctx::new(self.client.clone(), Source::Live);
-        let local: Vec<(String, Vec<(Item, f64)>)> = std::thread::scope(|s| {
+        let discover = self.server(DISCOVER_ID).ok();
+        let (local, discovered) = std::thread::scope(|s| {
+            let discovering = discover
+                .as_ref()
+                .map(|d| s.spawn(|| self.client.discover_search(query, &d.token)));
             let jobs: Vec<_> = servers
                 .iter()
                 .map(|srv| (srv, s.spawn(|| srv.search(&ctx, query))))
                 .collect();
-            jobs.into_iter()
+            let local: Vec<(String, Vec<(Item, f64)>)> = jobs
+                .into_iter()
                 .filter_map(|(srv, job)| {
                     Some((
                         srv.id.clone(),
@@ -1796,14 +1806,21 @@ impl Plaivo {
                             .ok()?,
                     ))
                 })
-                .collect()
+                .collect();
+            let discovered = discovering.and_then(|job| {
+                job.join()
+                    .ok()?
+                    .inspect_err(|e| log::warn!("search on Discover: {e}"))
+                    .ok()
+            });
+            (local, discovered.unwrap_or_default())
         });
         let home = lock(&self.settings).home_server.clone();
         let prefs = self.card_prefs();
-        plaivo_core::search::rank(query, &home, local, Vec::new())
+        plaivo_core::search::rank(query, &home, local, discovered)
             .into_iter()
             .filter_map(|(id, it)| {
-                let srv = servers.iter().find(|s| s.id == id)?;
+                let srv = servers.iter().chain(&discover).find(|s| s.id == id)?;
                 let mut c = card(srv, &it, false, &prefs);
                 c.subtitle = plaivo_core::search::result_subtitle(&c.subtitle, &srv.id, &srv.name);
                 Some(c)
@@ -2295,6 +2312,12 @@ pub fn sign_in_failure_label(failure: SignInFailure) -> String {
 #[uniffi::export]
 pub fn discover_id() -> String {
     DISCOVER_ID.into()
+}
+
+#[uniffi::export]
+pub fn remember_search(mut settings: Settings, query: String) -> Settings {
+    settings.remember_search(&query);
+    settings
 }
 
 #[uniffi::export]

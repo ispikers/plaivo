@@ -138,6 +138,9 @@ class HomeRows {
     var hero by mutableStateOf<List<MediaCard>>(emptyList())
         private set
 
+    var suggestions by mutableStateOf<List<MediaCard>>(emptyList())
+        private set
+
     var error by mutableStateOf<String?>(null)
         private set
 
@@ -149,6 +152,7 @@ class HomeRows {
     private fun show(home: Home, resume: MediaRow?) {
         rows = listOfNotNull(resume) + home.rows
         hero = home.hero
+        suggestions = home.suggestions
     }
 
     suspend fun load(server: ServerInfo, discovered: State<Boolean>, key: HomeKey) {
@@ -180,7 +184,7 @@ class HomeRows {
             }
             .onFailure {
                 val offline = io { core.serverOffline(id) }
-                if (offline) show(Home(emptyList(), emptyList()), io { core.continueRow(id) })
+                if (offline) show(Home(emptyList(), emptyList(), emptyList()), io { core.continueRow(id) })
                 if (rows.isEmpty()) error = if (offline) "Can't reach ${server.name} right now." else it.message
             }
     }
