@@ -554,7 +554,9 @@ pub struct Stream {
     pub key: String,
     pub codec: String,
     pub language_code: String,
+    pub title: String,
     pub display_title: String,
+    pub extended_display_title: String,
     pub forced: bool,
     pub selected: bool,
     pub extract_key: String,
@@ -598,7 +600,11 @@ impl Stream {
     }
 
     pub fn track_label(&self, position: usize) -> String {
-        match crate::first(&[&self.display_title, &self.language_code]) {
+        match crate::first(&[
+            &self.extended_display_title,
+            &self.display_title,
+            &self.language_code,
+        ]) {
             "" => format!("Track {}", position + 1),
             l => l.to_owned(),
         }
@@ -2904,6 +2910,19 @@ pub fn channel_layout(channels: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn track_labels_tell_same_language_subtitles_apart() {
+        let label = |json: &str| serde_json::from_str::<Stream>(json).unwrap().track_label(1);
+        assert_eq!(
+            label(
+                r#"{"title":"Dialogue","displayTitle":"English","extendedDisplayTitle":"Dialogue (English PGS)"}"#
+            ),
+            "Dialogue (English PGS)"
+        );
+        assert_eq!(label(r#"{"displayTitle":"English"}"#), "English");
+        assert_eq!(label("{}"), "Track 2");
+    }
 
     #[test]
     fn timeline_reply_carries_owner_termination() {

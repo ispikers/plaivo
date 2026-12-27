@@ -19,6 +19,7 @@ use gpui::{
     AppContext, Bounds, Context, Entity, FocusHandle, Pixels, PromptLevel, RenderImage,
     ScrollHandle, SharedString, Task, UniformListScrollHandle, Window,
 };
+use plaivo_core::show_tracks::ShowTracks;
 pub use plaivo_core::{Account, first, join};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::collections::{HashMap, HashSet};
@@ -323,6 +324,7 @@ pub struct Plaivo {
     pub viewport_w: u32,
     pub account: Account,
     pub settings: Settings,
+    pub(crate) show_tracks: ShowTracks,
     pub client: Client,
     pub servers: Vec<Server>,
     pub sections: Vec<SectionInfo>,
@@ -646,6 +648,7 @@ impl Plaivo {
             viewport_w: (f32::from(window.viewport_size().width) * window.scale_factor()) as u32,
             account,
             settings,
+            show_tracks: ShowTracks::load(),
             client,
             servers: Vec::new(),
             sections: Vec::new(),
@@ -1347,8 +1350,9 @@ impl Plaivo {
         log::info!("signing out and clearing caches");
         self.stop_playback(cx);
         self.watch_leave(cx);
-        plaivo_core::sign_out(&mut self.account, &mut self.settings);
+        plaivo_core::sign_out(&mut self.account, &mut self.settings, &mut self.show_tracks);
         self.save_account(cx);
+        self.save_show_tracks(cx);
         self.save_settings_soon(cx);
         self.watch.account_name = None;
         self.probe = None;

@@ -16,6 +16,7 @@ use crate::{media_session, mpv, shaders, store};
 use futures::StreamExt;
 use gpui::{Context, ScrollStrategy, SharedString, Task, UniformListScrollHandle};
 use plaivo_core::prefs::language_label;
+use plaivo_core::show_tracks::{SubtitleChoice, TrackChoices};
 use plaivo_core::trackers::{self, PlayState};
 use plaivo_core::watch_together::HOST_PICKS;
 use serde::Deserialize;
@@ -171,6 +172,7 @@ pub struct Player {
     pub sub_delay: f64,
     languages: LanguagePrefs,
     rule: Option<LanguageRule>,
+    choices: TrackChoices,
     tracks_picked: bool,
     pub media: Media,
     pub skips: Vec<Skip>,
@@ -545,6 +547,7 @@ impl Plaivo {
                     }
                     this.player.languages = languages;
                     this.player.rule = rule;
+                    this.player.choices = this.show_tracks.choices(&srv.id, &it);
                     let same = it.rating_key == requested;
                     let version = version.filter(|_| same);
                     if let Err(e) = this.start_item(srv, it, file, version, from_start && same, cx)
@@ -617,7 +620,12 @@ impl Plaivo {
         let quality = self
             .settings
             .quality_for(&library_key(&srv.id, &it.library_section_id));
-        let picks = prefs::pick_source(&media, &self.player.languages, self.player.rule.as_ref());
+        let picks = prefs::pick_source(
+            &media,
+            &self.player.languages,
+            self.player.rule.as_ref(),
+            &self.player.choices,
+        );
         let (c, gen_) = (self.client.clone(), self.player.play_gen);
         Self::bg(
             cx,
@@ -1158,6 +1166,7 @@ impl Plaivo {
                 &self.player.media,
                 &self.player.languages,
                 self.player.rule.as_ref(),
+                &self.player.choices,
             )
         }
     }
@@ -2455,8 +2464,61 @@ impl Plaivo {
         &self.player.languages.subtitles
     }
 
+    fn track_info(&self, t: &MpvTrack) -> TrackInfo {
+        let forced_file =
+            self.player.external_subs.iter().any(|(s, forced)| {
+                *forced && t.external_filename.as_deref() == Some(s[0].as_str())
+            });
+        TrackInfo {
+            language: t.lang.clone().unwrap_or_default(),
+            title: t.title.clone().unwrap_or_default(),
+            forced: t.forced || forced_file,
+            is_default: t.default,
+        }
+    }
+
+    fn listed_track(&self, kind: TrackKind, id: &str) -> Option<TrackInfo> {
+        let p = &self.player;
+        let stream = |i: usize| match kind {
+            TrackKind::Audio => p.media.audio_streams().nth(i),
+            TrackKind::Subtitle => p.media.subtitle_streams().nth(i),
+        };
+        let (from_server, mpv_kind) = match kind {
+            TrackKind::Audio => (p.transcode_audio.is_some(), MpvTrackType::Audio),
+            TrackKind::Subtitle => (p.transcode.is_some(), MpvTrackType::Sub),
+        };
+        if from_server {
+            return stream(id.parse().ok()?).map(TrackInfo::from);
+        }
+        let id: i64 = id.parse().ok()?;
+        self.mpv_tracks()
+            .iter()
+            .find(|t| t.kind == mpv_kind && t.id == id)
+            .map(|t| self.track_info(t))
+    }
+
+    fn remember_track(&mut self, kind: TrackKind, id: &str, cx: &mut Context<Self>) {
+        let (server, show) = self.player.queue_show.clone();
+        if show.is_empty() {
+            return;
+        }
+        let track = self.listed_track(kind, id);
+        if track.is_none() && id != "no" {
+            return;
+        }
+        let choices = self.show_tracks.choices_mut(&server, &show);
+        match kind {
+            TrackKind::Audio => choices.audio = track,
+            TrackKind::Subtitle => {
+                choices.subtitle = Some(track.map_or(SubtitleChoice::Off, SubtitleChoice::Track));
+            }
+        }
+        self.save_show_tracks(cx);
+    }
+
     pub fn select_track(&mut self, kind: TrackKind, id: &str, cx: &mut Context<Self>) {
         self.player.tracks_picked = true;
+        self.remember_track(kind, id, cx);
         let mark = |list: &mut [Choice]| {
             for c in list {
                 c.selected = c.id == id;
@@ -2526,26 +2588,13 @@ impl Plaivo {
         let tracks = self.mpv_tracks();
         let of = |kind| tracks.iter().filter(|t| t.kind == kind).collect::<Vec<_>>();
         let (audio, subs) = (of(MpvTrackType::Audio), of(MpvTrackType::Sub));
-        let external_forced = |t: &MpvTrack| {
-            self.player
-                .external_subs
-                .iter()
-                .any(|(s, forced)| *forced && t.external_filename.as_deref() == Some(s[0].as_str()))
-        };
-        let info = |list: &[&MpvTrack]| {
-            list.iter()
-                .map(|t| TrackInfo {
-                    language: t.lang.clone().unwrap_or_default(),
-                    forced: t.forced || external_forced(t),
-                    is_default: t.default,
-                })
-                .collect::<Vec<_>>()
-        };
+        let info = |list: &[&MpvTrack]| list.iter().map(|t| self.track_info(t)).collect::<Vec<_>>();
         let (a, s) = prefs::pick_with(
             &info(&audio),
             &info(&subs),
             &self.player.languages,
             self.player.rule.as_ref(),
+            &self.player.choices,
         );
         log::debug!(
             "auto tracks for {:?}: audio {a:?}, subtitles {s:?}",

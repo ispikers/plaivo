@@ -6,6 +6,7 @@ pub mod plex;
 pub mod prefs;
 pub mod search;
 pub mod settings;
+pub mod show_tracks;
 pub mod store;
 pub mod trackers;
 pub mod watch_together;
@@ -13,6 +14,7 @@ pub mod watch_together;
 use plex::Server;
 use serde::{Deserialize, Serialize};
 use settings::{LibraryPrefs, Settings};
+use show_tracks::ShowTracks;
 use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -118,8 +120,9 @@ pub fn grid_columns(width: f32, card: f32, gap: f32) -> i32 {
     ((width + gap) / pitch).ceil().max(1.) as i32
 }
 
-pub fn sign_out(account: &mut Account, settings: &mut Settings) {
+pub fn sign_out(account: &mut Account, settings: &mut Settings, tracks: &mut ShowTracks) {
     account.forget_plex(settings);
+    tracks.keep_servers(|id| account.server(id).is_some());
     prefs::forget();
     if account.server(&settings.home_server).is_none() {
         settings.home_server.clear();

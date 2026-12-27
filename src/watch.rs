@@ -294,6 +294,13 @@ impl Plaivo {
             .detach();
     }
 
+    pub fn save_show_tracks(&self, cx: &mut Context<Self>) {
+        let save = self.show_tracks.save_later();
+        cx.background_executor()
+            .spawn(async move { save() })
+            .detach();
+    }
+
     pub fn flush_saves(&mut self) {
         if self.settings_save.take().is_some() {
             self.settings.save();
@@ -301,6 +308,7 @@ impl Plaivo {
             self.settings.flush();
         }
         self.account.flush();
+        self.show_tracks.flush();
     }
 
     pub fn use_public_relay(&mut self, public: bool, cx: &mut Context<Self>) {

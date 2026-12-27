@@ -54,8 +54,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.plaivo_ffi.Card as MediaCard
-import uniffi.plaivo_ffi.LanguagePrefs
-import uniffi.plaivo_ffi.LanguageRule
 import uniffi.plaivo_ffi.MarkerKind
 import uniffi.plaivo_ffi.PlaivoException
 import uniffi.plaivo_ffi.PlayState
@@ -109,6 +107,7 @@ private val INTERRUPTIONS =
         Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY,
     )
 private val reports = Dispatchers.IO.limitedParallelism(1)
+private val trackWriter = Dispatchers.IO.limitedParallelism(1)
 
 var stopReport: Job? = null
     private set
@@ -419,6 +418,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     fun selectSourceAudio(i: Int) {
+        playback?.audioStreams?.getOrNull(i)?.let { rememberAudio(it.track) }
         if (playback?.transcodeAudio?.toInt() == i) return
         manualTracks = true
         reload(currentTracks().copy(audio = i.toUInt()))
@@ -426,6 +426,7 @@ class PlayerActivity : ComponentActivity() {
 
     fun selectSourceSubtitle(i: Int?) {
         val p = playback ?: return
+        rememberSubtitle(i?.let { p.subtitleStreams[it].track })
         if (i == currentSubtitle()) return
         manualTracks = true
         val burns = i != null && p.subtitleStreams.getOrNull(i)?.burns == true
@@ -473,7 +474,7 @@ class PlayerActivity : ComponentActivity() {
     private fun applyTracks(p: Playback, request: TrackRequest?) {
         when {
             p.transcodeSession != null -> showSubtitle(p, p.subtitlePick?.toInt())
-            request == null -> autoSelectTracks(p.languages, p.languageRule)
+            request == null -> autoSelectTracks(p)
             else -> {
                 request.audio?.let { selectAudioAt(it.toInt()) }
                 showSubtitle(p, request.subtitle?.toInt())
@@ -704,15 +705,31 @@ class PlayerActivity : ComponentActivity() {
         val f = group.getTrackFormat(index)
         return TrackInfo(
             f.language ?: "",
+            f.label ?: "",
             f.selectionFlags and C.SELECTION_FLAG_FORCED != 0,
             f.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0,
         )
     }
 
-    private fun autoSelectTracks(languages: LanguagePrefs, rule: LanguageRule?) {
+    private fun rememberAudio(track: TrackInfo) = rememberTrack { server, show ->
+        core.rememberAudio(server, show, track)
+    }
+
+    private fun rememberSubtitle(track: TrackInfo?) = rememberTrack { server, show ->
+        core.rememberSubtitle(server, show, track)
+    }
+
+    private fun rememberTrack(save: (server: String, show: String) -> Unit) {
+        val p = playback ?: return
+        val show = p.showKey ?: return
+        background.launch(trackWriter) { save(p.server, show) }
+    }
+
+    private fun autoSelectTracks(p: Playback) {
         val audio = tracks(C.TRACK_TYPE_AUDIO)
         val text = tracks(C.TRACK_TYPE_TEXT)
-        val pick = pickTracks(audio.map { it.info() }, text.map { it.info() }, languages, rule)
+        val pick =
+            pickTracks(audio.map { it.info() }, text.map { it.info() }, p.languages, p.languageRule, p.trackChoices)
         val params = exo.trackSelectionParameters.buildUpon()
         pick.audio
             ?.let { audio[it.toInt()] }
@@ -725,6 +742,8 @@ class PlayerActivity : ComponentActivity() {
 
     fun select(type: Int, choice: TrackChoice?) {
         manualTracks = true
+        val track = choice?.info()
+        if (type == C.TRACK_TYPE_TEXT) rememberSubtitle(track) else track?.let(::rememberAudio)
         val params = exo.trackSelectionParameters.buildUpon()
         if (choice == null) {
             params.setTrackTypeDisabled(type, true)

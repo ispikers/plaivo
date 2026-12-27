@@ -11,6 +11,7 @@ use plaivo_core::settings::{
     SUBTITLE_BACKGROUND_STEPS, SUBTITLE_COLORS, SUBTITLE_LIFT_STEPS, SUBTITLE_SIZE_STEPS, Scale,
     Settings, SkipMode, Steps, Theme, ViewMode, auto_skip_notice_at, library_key,
 };
+use plaivo_core::show_tracks::{ShowTracks, SubtitleChoice, TrackChoices};
 use plaivo_core::trackers::{
     self, Media, PlayState, Poll, Service, SignInFailure, Status, Trackers,
 };
@@ -153,8 +154,21 @@ pub struct LanguagePrefs {
 #[uniffi::remote(Record)]
 pub struct TrackInfo {
     pub language: String,
+    pub title: String,
     pub forced: bool,
     pub is_default: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum SubtitleChoice {
+    Off,
+    Track(TrackInfo),
+}
+
+#[uniffi::remote(Record)]
+pub struct TrackChoices {
+    pub audio: Option<TrackInfo>,
+    pub subtitle: Option<SubtitleChoice>,
 }
 
 #[derive(uniffi::Record)]
@@ -636,8 +650,15 @@ pub struct Subtitle {
 }
 
 #[derive(uniffi::Record)]
+pub struct SourceAudio {
+    pub label: String,
+    pub track: TrackInfo,
+}
+
+#[derive(uniffi::Record)]
 pub struct SourceSubtitle {
     pub label: String,
+    pub track: TrackInfo,
     pub embedded: bool,
     pub burns: bool,
 }
@@ -698,13 +719,14 @@ pub struct Playback {
     pub source: String,
     pub transcode_session: Option<String>,
     pub transcode_label: String,
-    pub audio_streams: Vec<String>,
+    pub audio_streams: Vec<SourceAudio>,
     pub transcode_audio: Option<u32>,
     pub subtitle_streams: Vec<SourceSubtitle>,
     pub burned_subtitle: Option<u32>,
     pub subtitle_pick: Option<u32>,
     pub languages: LanguagePrefs,
     pub language_rule: Option<LanguageRule>,
+    pub track_choices: TrackChoices,
     pub library: String,
     pub quality_kbps: u32,
 }
@@ -751,6 +773,7 @@ pub struct Plaivo {
     account: Mutex<Account>,
     plex_user: Mutex<Option<(String, PlexUser)>>,
     settings: Mutex<Settings>,
+    show_tracks: Mutex<ShowTracks>,
     downloads: OnceLock<Downloads>,
     trackers: Trackers,
     tracked: Mutex<HashMap<ItemKey, (Media, Option<String>)>>,
@@ -865,6 +888,7 @@ impl Plaivo {
             account: Mutex::new(account),
             plex_user: Mutex::new(None),
             settings: Mutex::new(settings),
+            show_tracks: Mutex::new(ShowTracks::load()),
             downloads: OnceLock::new(),
             trackers: Trackers::start(),
             tracked: Mutex::new(HashMap::new()),
@@ -940,14 +964,20 @@ impl Plaivo {
     }
 
     pub fn sign_out(&self) {
-        let (save_account, save_settings) = {
+        let (save_account, save_settings, save_tracks) = {
             let mut account = lock(&self.account);
             let mut settings = lock(&self.settings);
-            plaivo_core::sign_out(&mut account, &mut settings);
-            (account.save_later(), settings.save_later())
+            let mut tracks = lock(&self.show_tracks);
+            plaivo_core::sign_out(&mut account, &mut settings, &mut tracks);
+            (
+                account.save_later(),
+                settings.save_later(),
+                tracks.save_later(),
+            )
         };
         save_account();
         save_settings();
+        save_tracks();
         lock(&self.sections).clear();
         lock(&self.tracked).clear();
         self.watch_leave();
@@ -1872,12 +1902,13 @@ impl Plaivo {
         let languages = prefs::for_server(&self.client, &srv, token.as_deref(), &local);
         let rules = lock(&self.settings).language_rules.clone();
         let rule = prefs::language_rule(&srv.id, &it, &rules);
+        let choices = lock(&self.show_tracks).choices(&srv.id, &it);
         let picks = match tracks {
             Some(t) => Picks {
                 audio: t.audio.map(|i| i as usize),
                 subtitle: t.subtitle.map(|i| i as usize),
             },
-            None => prefs::pick_source(media, &languages, rule.as_ref()),
+            None => prefs::pick_source(media, &languages, rule.as_ref(), &choices),
         };
         let (url, transcode) = srv.stream_url(
             &self.client,
@@ -1909,6 +1940,7 @@ impl Plaivo {
             .enumerate()
             .map(|(i, st)| SourceSubtitle {
                 label: st.track_label(i),
+                track: st.into(),
                 embedded: st.key.is_empty(),
                 burns: st.subtitle_file(true).is_none(),
             })
@@ -1942,9 +1974,19 @@ impl Plaivo {
                 transcode_label,
                 languages,
                 rule,
+                choices,
                 quality_kbps,
             )
         })
+    }
+
+    pub fn remember_audio(&self, server_id: String, show_key: String, track: TrackInfo) {
+        self.edit_choices(&server_id, &show_key, |c| c.audio = Some(track));
+    }
+
+    pub fn remember_subtitle(&self, server_id: String, show_key: String, track: Option<TrackInfo>) {
+        let choice = track.map_or(SubtitleChoice::Off, SubtitleChoice::Track);
+        self.edit_choices(&server_id, &show_key, |c| c.subtitle = Some(choice));
     }
 
     pub fn account_languages(&self) -> R<Option<LanguagePrefs>> {
@@ -2362,8 +2404,9 @@ pub fn pick_tracks(
     text: Vec<TrackInfo>,
     languages: LanguagePrefs,
     rule: Option<LanguageRule>,
+    choices: TrackChoices,
 ) -> TrackPick {
-    let (a, t) = prefs::pick_with(&audio, &text, &languages, rule.as_ref());
+    let (a, t) = prefs::pick_with(&audio, &text, &languages, rule.as_ref(), &choices);
     TrackPick {
         audio: a.map(|i| i as u32),
         text: t.map(|i| i as u32),
@@ -2643,6 +2686,15 @@ impl Plaivo {
         Some(media)
     }
 
+    fn edit_choices(&self, server: &str, show: &str, edit: impl FnOnce(&mut TrackChoices)) {
+        let save = {
+            let mut tracks = lock(&self.show_tracks);
+            edit(tracks.choices_mut(server, show));
+            tracks.save_later()
+        };
+        save();
+    }
+
     fn sync_download_servers(&self) {
         let servers = lock(&self.account).all_servers();
         self.with_downloads(|d| d.set_servers(&servers));
@@ -2693,6 +2745,7 @@ impl Plaivo {
             String::new(),
             languages,
             rule,
+            lock(&self.show_tracks).choices(server, &it),
             quality_kbps,
         ))
     }
@@ -2709,6 +2762,7 @@ impl Plaivo {
         transcode_label: String,
         languages: LanguagePrefs,
         language_rule: Option<LanguageRule>,
+        track_choices: TrackChoices,
         quality_kbps: u32,
     ) -> Playback {
         let (title, subtitle) = it.card_text();
@@ -2765,7 +2819,10 @@ impl Plaivo {
             audio_streams: media.map_or_default(|m| {
                 m.audio_streams()
                     .enumerate()
-                    .map(|(i, s)| s.track_label(i))
+                    .map(|(i, s)| SourceAudio {
+                        label: s.track_label(i),
+                        track: s.into(),
+                    })
                     .collect()
             }),
             transcode_audio: None,
@@ -2774,6 +2831,7 @@ impl Plaivo {
             subtitle_pick: None,
             languages,
             language_rule,
+            track_choices,
             library: library_key(server, &it.library_section_id),
             quality_kbps,
         }

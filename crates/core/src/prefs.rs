@@ -1,6 +1,7 @@
 use crate::jellyfin;
 use crate::plex::{Client, Item, Media, Picks, R, Server, Stream, encode};
 use crate::settings::library_key;
+use crate::show_tracks::{SubtitleChoice, TrackChoices};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -147,11 +148,39 @@ pub struct LanguagePrefs {
     pub mode: SubtitleMode,
 }
 
-#[derive(Clone, Default, Debug)]
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
 pub struct TrackInfo {
     pub language: String,
+    pub title: String,
     pub forced: bool,
+    #[serde(skip)]
     pub is_default: bool,
+}
+
+impl TrackInfo {
+    fn find_in(&self, tracks: &[TrackInfo]) -> Option<usize> {
+        let language = canonical(&self.language);
+        let similar = |t: &TrackInfo| t.forced == self.forced && canonical(&t.language) == language;
+        best(tracks, |t| similar(t) && t.title == self.title).or_else(|| best(tracks, similar))
+    }
+}
+
+impl From<&Stream> for TrackInfo {
+    fn from(s: &Stream) -> Self {
+        // Players only know a subtitle file by the display title it was loaded with.
+        let title = if s.is_external_subtitle() {
+            &s.display_title
+        } else {
+            &s.title
+        };
+        TrackInfo {
+            language: s.language_code.clone(),
+            title: title.clone(),
+            forced: s.forced,
+            is_default: s.selected,
+        }
+    }
 }
 
 pub fn canonical(code: &str) -> String {
@@ -270,33 +299,36 @@ pub fn pick_with(
     subtitles: &[TrackInfo],
     p: &LanguagePrefs,
     rule: Option<&LanguageRule>,
+    chosen: &TrackChoices,
 ) -> (Option<usize>, Option<usize>) {
-    match rule {
-        Some(r) => pick(audio, subtitles, &r.resolve(audio, subtitles)),
-        None => pick(audio, subtitles, p),
-    }
-}
-
-pub fn pick_source(media: &Media, p: &LanguagePrefs, rule: Option<&LanguageRule>) -> Picks {
-    let info = |s: &Stream| TrackInfo {
-        language: s.language_code.clone(),
-        forced: s.forced,
-        is_default: s.selected,
-    };
-    let audio: Vec<TrackInfo> = media.audio_streams().map(info).collect();
-    let subtitles: Vec<TrackInfo> = media.subtitle_streams().map(info).collect();
-    let (audio, subtitle) = pick_with(&audio, &subtitles, p, rule);
-    Picks { audio, subtitle }
-}
-
-pub fn pick(
-    audio: &[TrackInfo],
-    subtitles: &[TrackInfo],
-    p: &LanguagePrefs,
-) -> (Option<usize>, Option<usize>) {
-    let a = pick_audio(audio, p);
+    let resolved = rule.map(|r| r.resolve(audio, subtitles));
+    let p = resolved.as_ref().unwrap_or(p);
+    let a = chosen
+        .audio
+        .as_ref()
+        .and_then(|t| t.find_in(audio))
+        .or_else(|| pick_audio(audio, p));
     let language = a.map_or("", |i| audio[i].language.as_str());
-    (a, pick_subtitle(subtitles, language, p))
+    let s = match &chosen.subtitle {
+        Some(SubtitleChoice::Off) => None,
+        Some(SubtitleChoice::Track(t)) => t
+            .find_in(subtitles)
+            .or_else(|| pick_subtitle(subtitles, language, p)),
+        None => pick_subtitle(subtitles, language, p),
+    };
+    (a, s)
+}
+
+pub fn pick_source(
+    media: &Media,
+    p: &LanguagePrefs,
+    rule: Option<&LanguageRule>,
+    chosen: &TrackChoices,
+) -> Picks {
+    let audio: Vec<TrackInfo> = media.audio_streams().map(TrackInfo::from).collect();
+    let subtitles: Vec<TrackInfo> = media.subtitle_streams().map(TrackInfo::from).collect();
+    let (audio, subtitle) = pick_with(&audio, &subtitles, p, rule, chosen);
+    Picks { audio, subtitle }
 }
 
 fn profile_language(v: &Value) -> String {
@@ -581,11 +613,18 @@ mod tests {
         };
         let english = prefs("en", "en", SubtitleMode::Always);
         let picks = |audio, subtitle| Picks { audio, subtitle };
-        assert_eq!(pick_source(&media, &english, None), picks(Some(1), Some(1)));
-        let off = prefs("", "", SubtitleMode::Off);
-        assert_eq!(pick_source(&media, &off, None), picks(Some(0), Some(0)));
+        let none = TrackChoices::default();
         assert_eq!(
-            pick_source(&Media::default(), &english, None),
+            pick_source(&media, &english, None, &none),
+            picks(Some(1), Some(1))
+        );
+        let off = prefs("", "", SubtitleMode::Off);
+        assert_eq!(
+            pick_source(&media, &off, None, &none),
+            picks(Some(0), Some(0))
+        );
+        assert_eq!(
+            pick_source(&Media::default(), &english, None, &none),
             Picks::default()
         );
     }
@@ -635,7 +674,8 @@ mod tests {
                 &[t("en"), t("ja")],
                 &[t("fr"), t("en")],
                 &LanguagePrefs::default(),
-                Some(&rule)
+                Some(&rule),
+                &TrackChoices::default()
             ),
             (Some(1), Some(1))
         );
@@ -671,7 +711,84 @@ mod tests {
             language: language.into(),
             forced,
             is_default,
+            ..Default::default()
         }
+    }
+
+    fn titled(language: &str, title: &str, is_default: bool) -> TrackInfo {
+        TrackInfo {
+            title: title.into(),
+            ..t(language, false, is_default)
+        }
+    }
+
+    fn pick(
+        audio: &[TrackInfo],
+        subtitles: &[TrackInfo],
+        p: &LanguagePrefs,
+    ) -> (Option<usize>, Option<usize>) {
+        pick_with(audio, subtitles, p, None, &TrackChoices::default())
+    }
+
+    #[test]
+    fn a_shows_choice_tells_same_language_tracks_apart() {
+        let audio = [t("eng", false, true), t("jpn", false, false)];
+        let subs = [
+            titled("eng", "Signs / Songs", true),
+            titled("eng", "Dialogue", false),
+        ];
+        let english = prefs("eng", "eng", SubtitleMode::ForeignAudio);
+        let with = |subs: &[TrackInfo], chosen: &TrackChoices| {
+            pick_with(&audio, subs, &english, None, chosen)
+        };
+        let mut chosen = TrackChoices {
+            audio: Some(t("ja", false, false)),
+            subtitle: None,
+        };
+        assert_eq!(with(&subs, &chosen), (Some(1), Some(0)));
+
+        chosen.subtitle = Some(SubtitleChoice::Track(titled("en", "Dialogue", false)));
+        assert_eq!(with(&subs, &chosen), (Some(1), Some(1)));
+
+        let reordered = [subs[1].clone(), subs[0].clone()];
+        assert_eq!(with(&reordered, &chosen), (Some(1), Some(0)));
+
+        let retitled = [t("fre", false, true), titled("eng", "Full", false)];
+        assert_eq!(with(&retitled, &chosen), (Some(1), Some(1)));
+
+        chosen.subtitle = Some(SubtitleChoice::Off);
+        assert_eq!(with(&subs, &chosen), (Some(1), None));
+    }
+
+    #[test]
+    fn a_choice_the_episode_lacks_falls_back_to_the_preferences() {
+        let audio = [t("eng", false, true)];
+        let subs = [t("eng", false, true)];
+        let english = prefs("eng", "eng", SubtitleMode::ForeignAudio);
+        let chosen = TrackChoices {
+            audio: Some(t("jpn", false, false)),
+            subtitle: Some(SubtitleChoice::Track(t("eng", true, false))),
+        };
+        assert_eq!(
+            pick_with(&audio, &subs, &english, None, &chosen),
+            (Some(0), None)
+        );
+    }
+
+    #[test]
+    fn subtitle_files_match_by_the_title_players_load_them_with() {
+        let stream = Stream {
+            stream_type: StreamKind::Subtitle,
+            title: "Signs".into(),
+            display_title: "English (SRT External)".into(),
+            ..Default::default()
+        };
+        assert_eq!(TrackInfo::from(&stream).title, "Signs");
+        let file = Stream {
+            key: "/library/streams/7".into(),
+            ..stream
+        };
+        assert_eq!(TrackInfo::from(&file).title, "English (SRT External)");
     }
 
     fn prefs(audio: &str, subtitles: &str, mode: SubtitleMode) -> LanguagePrefs {

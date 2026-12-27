@@ -1182,10 +1182,10 @@ private fun PanelView(
                     LazyColumn(Modifier.weight(1f), state = audioList) {
                         item { ColumnTitle("Audio") }
                         if (sourceAudio != null) {
-                            itemsIndexed(sourceAudio.audioStreams) { i, label ->
+                            itemsIndexed(sourceAudio.audioStreams) { i, s ->
                                 PanelRow(
                                     null,
-                                    label,
+                                    s.label,
                                     "",
                                     selected = i == playing,
                                     modifier = Modifier.initialFocus(initial, i == audioAt),
