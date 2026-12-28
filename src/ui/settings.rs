@@ -1,5 +1,6 @@
-use crate::app::{Category, Choice, Nav, Plaivo};
+use crate::app::{Category, Choice, Nav, Plaivo, SectionInfo};
 use crate::player::TrackKind;
+use crate::plex::Server;
 use crate::settings::{
     COUNTDOWN_STEPS, DENSITY_MAX, EpisodePoster, GridSpacing, HomeClock, SEEK_LARGE_STEPS,
     SEEK_SMALL_STEPS, SKIP_DELAY_MAX, Settings, SkipMode, Steps, ViewMode,
@@ -357,99 +358,119 @@ impl Plaivo {
     }
 
     fn render_library_manager(&mut self, cx: &mut Context<Self>) -> Div {
-        let groups = self.sections_in_order(true);
-        let mut body = div().flex().flex_col().gap(px(28.));
-        for (server, rows) in groups {
+        let mut body = div().flex().flex_col().gap(px(24.));
+        let unlisted = self.offline_servers.iter().map(|(id, name)| Server {
+            id: id.clone(),
+            name: name.clone(),
+            ..Default::default()
+        });
+        let servers: Vec<Server> = self.servers.iter().cloned().chain(unlisted).collect();
+        for (server, rows) in self
+            .settings
+            .sections_in_order(&servers, &self.sections, true)
+        {
             let last = rows.len().saturating_sub(1);
-            body = body.child(section(server.to_owned()).children(
-                rows.into_iter().enumerate().map(|(i, x)| {
-                    let id = x.id.clone();
-                    let server = x.server.clone();
-                    let hidden = self.settings.library_hidden(&id);
-                    let mover = |n: usize, i_: Icon, step: isize, enabled: bool| {
-                        let id = id.clone();
-                        overlay_button(
-                            (SharedString::from(format!("move-{id}")), n),
-                            i_,
-                            36.,
-                            22.,
-                            theme::black(0.),
-                            theme::tint(0.08),
-                            theme::text(),
-                        )
-                        .when(!enabled, |d| d.opacity(0.3).cursor_default())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if enabled {
-                                this.move_library(&id, step, cx);
-                            }
-                        }))
-                    };
-                    let up = mover(0, Icon::ExpandLess, -1, i > 0);
-                    let down = mover(1, Icon::ExpandMore, 1, i < last);
-                    row(
-                        SharedString::from(format!("lib-{id}")),
-                        Some(if x.kind == plex::ItemKind::Movie {
-                            Icon::Movie
-                        } else {
-                            Icon::Tv
-                        }),
-                        x.title.clone(),
-                        if hidden { "Hidden" } else { "" },
-                    )
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme::tint(0.12)))
-                    .child(up)
-                    .child(down)
-                    .child(toggle(!hidden))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.settings.set_library_hidden(&id, !hidden);
-                        this.save_settings_soon(cx);
-                        this.sync_server_hidden(&server, cx);
-                        this.load_home(cx);
-                        cx.notify();
-                    }))
-                }),
+            let ids: Vec<&str> = rows.iter().map(|x| x.id.as_str()).collect();
+            let mut group = div().flex().flex_col().gap(px(8.)).child(self.server_row(
+                &server.id,
+                &server.name,
+                &ids,
+                cx,
             ));
-        }
-        let unlisted: Vec<(String, String)> = self
-            .servers
-            .iter()
-            .filter(|s| !self.sections.iter().any(|x| x.server == s.id))
-            .map(|s| (s.id.clone(), s.name.clone()))
-            .chain(self.offline_servers.iter().cloned())
-            .collect();
-        for (id, name) in unlisted {
-            let hidden = self.settings.server_hidden(&id);
-            let detail = if hidden {
-                "Hidden · Plaivo won't connect to this server"
-            } else if plex::is_down(&id) {
-                "Couldn't connect, so its libraries aren't listed"
-            } else {
-                "Loading libraries…"
-            };
-            body = body.child(
-                section(name).child(
-                    row(
-                        SharedString::from(format!("server-{id}")),
-                        Some(Icon::Server),
-                        "All libraries",
-                        detail,
-                    )
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme::tint(0.12)))
-                    .child(toggle(!hidden))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.set_server_hidden(&id, !hidden, cx)),
-                    ),
-                ),
-            );
+            if !self.settings.server_hidden(&server.id) {
+                group = group.children(rows.into_iter().enumerate().map(|(i, x)| {
+                    div()
+                        .pl(px(32.))
+                        .child(self.library_row(x, i > 0, i < last, cx))
+                }));
+            }
+            body = body.child(group);
         }
         body
     }
 
+    fn server_row(
+        &self,
+        id: &str,
+        name: &str,
+        libraries: &[&str],
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let hidden = self.settings.server_hidden(id);
+        let summary = self
+            .settings
+            .server_summary(id, libraries, !plex::is_down(id));
+        let id = id.to_owned();
+        row(
+            SharedString::from(format!("server-{id}")),
+            Some(Icon::Server),
+            name.to_owned(),
+            summary,
+        )
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::tint(0.12)))
+        .child(toggle(!hidden))
+        .on_click(cx.listener(move |this, _, _, cx| this.set_server_hidden(&id, !hidden, cx)))
+    }
+
+    fn library_row(
+        &self,
+        x: &SectionInfo,
+        can_rise: bool,
+        can_sink: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = x.id.clone();
+        let server = x.server.clone();
+        let hidden = self.settings.library_hidden(&id);
+        let mover = |n: usize, i: Icon, step: isize, enabled: bool| {
+            let id = id.clone();
+            overlay_button(
+                (SharedString::from(format!("move-{id}")), n),
+                i,
+                36.,
+                22.,
+                theme::black(0.),
+                theme::tint(0.08),
+                theme::text(),
+            )
+            .when(!enabled, |d| d.opacity(0.3).cursor_default())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if enabled {
+                    this.move_library(&id, step, cx);
+                }
+            }))
+        };
+        let up = mover(0, Icon::ExpandLess, -1, can_rise);
+        let down = mover(1, Icon::ExpandMore, 1, can_sink);
+        row(
+            SharedString::from(format!("lib-{id}")),
+            Some(if x.kind == plex::ItemKind::Movie {
+                Icon::Movie
+            } else {
+                Icon::Tv
+            }),
+            x.title.clone(),
+            if hidden { "Hidden" } else { "" },
+        )
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::tint(0.12)))
+        .child(up)
+        .child(down)
+        .child(toggle(!hidden))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.settings.set_library_hidden(&id, !hidden);
+            this.save_settings_soon(cx);
+            this.sync_server_hidden(&server, cx);
+            this.load_home(cx);
+            cx.notify();
+        }))
+    }
+
     fn move_library(&mut self, id: &str, step: isize, cx: &mut Context<Self>) {
         let arranged: Vec<String> = self
-            .sections_in_order(true)
+            .settings
+            .sections_in_order(&self.servers, &self.sections, true)
             .into_iter()
             .flat_map(|(_, rows)| rows.into_iter().map(|r| r.id.clone()))
             .collect();

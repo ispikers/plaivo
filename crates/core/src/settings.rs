@@ -646,13 +646,10 @@ impl Settings {
         sections: &'a [S],
         all: bool,
     ) -> Vec<(&'a Server, Vec<&'a S>)> {
-        let home = servers
-            .iter()
-            .find(|s| s.id == self.home_server)
-            .or(servers.first())
-            .map(|s| s.id.as_str());
+        let home = self.home_id(servers, false);
+        let away = |s: &Server| Some(s.id.as_str()) != home;
         let mut order: Vec<&Server> = servers.iter().collect();
-        order.sort_by_key(|s| Some(s.id.as_str()) != home);
+        order.sort_by(|a, b| away(a).cmp(&away(b)).then_with(|| a.cmp_name(b)));
         order
             .into_iter()
             .map(|srv| {
@@ -663,8 +660,23 @@ impl Settings {
                 rows.sort_by_key(|x| self.library_rank(x.id()));
                 (srv, rows)
             })
-            .filter(|(_, rows)| !rows.is_empty())
+            .filter(|(_, rows)| all || !rows.is_empty())
             .collect()
+    }
+
+    pub fn server_summary(&self, server: &str, libraries: &[&str], loading: bool) -> String {
+        if self.server_hidden(server) {
+            return "Hidden · Plaivo won't connect to this server".into();
+        }
+        let total = libraries.len();
+        let shown = libraries.iter().filter(|k| !self.library_hidden(k)).count();
+        match total {
+            0 if loading => "Loading libraries…".into(),
+            0 => "Couldn't connect, so its libraries aren't listed".into(),
+            _ if shown < total => format!("{shown} of {total} libraries shown"),
+            1 => "1 library".into(),
+            _ => format!("{total} libraries"),
+        }
     }
 
     pub fn set_server_hidden(&mut self, server: &str, hidden: bool) {
@@ -994,6 +1006,39 @@ mod tests {
     }
 
     #[test]
+    fn servers_keep_their_order_however_discovery_returned_them() {
+        let mut all = servers(&["zebra", "maple", "cedar", "birch"]);
+        all[2].name = "cedar".into();
+        all[0].owned = true;
+        let s = Settings {
+            home_server: "maple".into(),
+            hidden_servers: vec!["cedar".into()],
+            ..Default::default()
+        };
+        let order = |all: &[Server]| -> Vec<String> {
+            s.sections_in_order::<Lib>(all, &[], true)
+                .into_iter()
+                .map(|(srv, _)| srv.id.clone())
+                .collect()
+        };
+        let expected = ["maple", "birch", "cedar", "zebra"];
+        assert_eq!(order(&all), expected);
+        all.reverse();
+        assert_eq!(order(&all), expected);
+        crate::plex::sort_discovered(&mut all);
+        let ids: Vec<&str> = all.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["zebra", "birch", "cedar", "maple"]);
+
+        let s = Settings {
+            home_server: "maple".into(),
+            hidden_servers: vec!["maple".into()],
+            ..Default::default()
+        };
+        let shown = s.sections_in_order::<Lib>(&all, &[], true);
+        assert_eq!(shown[0].0.id, "zebra");
+    }
+
+    #[test]
     fn skip_windows_close_a_second_before_the_marker_ends() {
         let button = |t| skip_button_shown(t, 60.0, 90.0);
         assert_eq!(
@@ -1226,6 +1271,28 @@ mod tests {
         s.set_server_hidden("part", true);
         assert!(!s.sync_server_hidden("part", ["part/1", "part/2"]) && s.server_hidden("part"));
         assert!(s.library_hidden("part/1") && s.library_hidden("part/2"));
+    }
+
+    #[test]
+    fn server_summary_says_what_is_shown_or_why_nothing_is() {
+        let mut s = Settings::default();
+        assert_eq!(s.server_summary("a", &[], true), "Loading libraries…");
+        assert!(
+            s.server_summary("a", &[], false)
+                .starts_with("Couldn't connect")
+        );
+        assert_eq!(s.server_summary("a", &["a/1"], false), "1 library");
+        assert_eq!(s.server_summary("a", &["a/1", "a/2"], true), "2 libraries");
+        s.set_library_hidden("a/2", true);
+        assert_eq!(
+            s.server_summary("a", &["a/1", "a/2"], false),
+            "1 of 2 libraries shown"
+        );
+        s.set_server_hidden("a", true);
+        assert!(
+            s.server_summary("a", &["a/1", "a/2"], false)
+                .starts_with("Hidden")
+        );
     }
 
     #[test]

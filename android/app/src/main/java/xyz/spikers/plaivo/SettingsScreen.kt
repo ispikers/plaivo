@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -89,6 +90,7 @@ import uniffi.plaivo_ffi.LanguageRule
 import uniffi.plaivo_ffi.PlaybackRule
 import uniffi.plaivo_ffi.Section
 import uniffi.plaivo_ffi.ServerInfo
+import uniffi.plaivo_ffi.ServerSections
 import uniffi.plaivo_ffi.Service
 import uniffi.plaivo_ffi.Settings
 import uniffi.plaivo_ffi.SkipMode
@@ -106,6 +108,7 @@ import uniffi.plaivo_ffi.languageName
 import uniffi.plaivo_ffi.languages
 import uniffi.plaivo_ffi.moveLibrary
 import uniffi.plaivo_ffi.qualityLabel
+import uniffi.plaivo_ffi.serverSummary
 import uniffi.plaivo_ffi.serviceLabel
 import uniffi.plaivo_ffi.settingSteps
 import uniffi.plaivo_ffi.skipModeLabel
@@ -393,11 +396,14 @@ fun SettingsScreen(
     home: ServerInfo?,
     settings: Settings,
     libraries: List<Section>,
+    groups: List<ServerSections>,
+    loadingServers: Boolean,
     signInExpired: Boolean,
     onEdit: ((Settings) -> Settings) -> Unit,
     onSignOut: () -> Unit,
     onPlexSignIn: () -> Unit,
     onServersChanged: () -> Unit,
+    onServerShown: () -> Unit,
     connections: Boolean = false,
 ) {
     val context = LocalContext.current
@@ -469,6 +475,22 @@ fun SettingsScreen(
         if (navigated && !touch && (category !in openers || !restored.requestFocus())) first.requestFocus()
     }
     fun Modifier.takeFocus(take: Boolean) = if (take) focusRequester(first) else this
+    @Composable
+    fun ServerRow(id: String, name: String, libraries: List<String>, modifier: Modifier) {
+        val hidden = id in settings.hiddenServers
+        SettingsRow(
+            Glyph.Server,
+            name,
+            remember(settings, libraries, loadingServers) { serverSummary(settings, id, libraries, loadingServers) },
+            modifier,
+            onClick = {
+                onEdit { hideServer(it, id, !hidden) }
+                if (hidden) onServerShown()
+            },
+        ) {
+            Switch(!hidden)
+        }
+    }
     fun Modifier.opener(key: String) = if (openers[category] == key) focusRequester(restored) else this
     val close = { picker = null }
     when (picker) {
@@ -755,60 +777,54 @@ fun SettingsScreen(
                 }
             Category.Libraries ->
                 Page(title, page) {
-                    val groups = remember(settings, libraries) { core.libraryLayout(settings, libraries).all }
                     val ids = remember(groups) { groups.flatMap { g -> g.sections.map { it.id } } }
-                    groups.forEach { group ->
-                        val libs = group.sections
-                        SectionTitle(group.name)
-                        libs.forEachIndexed { i, lib ->
-                            key(lib.id) {
-                                val hidden = lib.id in settings.hiddenLibraries
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    SettingsRow(
-                                        if (lib.movies) Glyph.Movie else Glyph.Tv,
-                                        lib.title,
-                                        if (hidden) "Hidden" else "Shown",
-                                        Modifier.weight(1f).takeFocus(lib.id == ids.firstOrNull()),
-                                        onClick = {
-                                            val siblings = libs.map { it.id }
-                                            onEdit { hideLibrary(it, lib.server, siblings, lib.id, !hidden) }
-                                        },
-                                    ) {
-                                        Switch(!hidden)
-                                    }
-                                    MoveButton(Glyph.ExpandLess, i > 0) { onEdit { moveLibrary(it, ids, lib.id, -1) } }
-                                    MoveButton(Glyph.ExpandMore, i < libs.lastIndex) {
-                                        onEdit { moveLibrary(it, ids, lib.id, 1) }
+                    groups.forEachIndexed { g, group ->
+                        key(group.server) {
+                            val libs = group.sections
+                            val siblings = libs.map { it.id }
+                            val serverFocus = remember { FocusRequester() }
+                            ServerRow(
+                                group.server,
+                                group.name,
+                                siblings,
+                                Modifier.focusRequester(serverFocus).takeFocus(g == 0),
+                            )
+                            if (group.server !in settings.hiddenServers)
+                                libs.forEachIndexed { i, lib ->
+                                    key(lib.id) {
+                                        val hidden = lib.id in settings.hiddenLibraries
+                                        Row(
+                                            Modifier.padding(start = if (touch) 0.dp else 24.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            SettingsRow(
+                                                if (lib.movies) Glyph.Movie else Glyph.Tv,
+                                                lib.title,
+                                                if (hidden) "Hidden" else "Shown",
+                                                Modifier.weight(1f),
+                                                onClick = {
+                                                    val collapses =
+                                                        siblings.all { it == lib.id || it in settings.hiddenLibraries }
+                                                    if (!touch && !hidden && collapses) serverFocus.requestFocus()
+                                                    onEdit { hideLibrary(it, lib.server, siblings, lib.id, !hidden) }
+                                                },
+                                            ) {
+                                                Switch(!hidden)
+                                            }
+                                            MoveButton(Glyph.ExpandLess, i > 0) {
+                                                onEdit { moveLibrary(it, ids, lib.id, -1) }
+                                            }
+                                            MoveButton(Glyph.ExpandMore, i < libs.lastIndex) {
+                                                onEdit { moveLibrary(it, ids, lib.id, 1) }
+                                            }
+                                        }
                                     }
                                 }
-                            }
+                            Spacer(Modifier.height(8.dp))
                         }
                     }
-                    val offline = remember { core.offlineServers() }
-                    val unlisted =
-                        servers.filter { s -> libraries.none { it.server == s.id } } +
-                            offline.filter { o -> servers.none { it.id == o.id } }
-                    unlisted.forEachIndexed { i, s ->
-                        val hidden = s.id in settings.hiddenServers
-                        SectionTitle(s.name)
-                        SettingsRow(
-                            Glyph.Server,
-                            "All libraries",
-                            if (hidden) "Hidden · Plaivo won't connect to this server"
-                            else "Couldn't connect, so its libraries aren't listed",
-                            Modifier.takeFocus(groups.isEmpty() && i == 0),
-                            onClick = {
-                                onEdit { hideServer(it, s.id, !hidden) }
-                                if (hidden) onServersChanged()
-                            },
-                        ) {
-                            Switch(!hidden)
-                        }
-                    }
-                    if (groups.isEmpty() && unlisted.isEmpty())
+                    if (groups.isEmpty())
                         SettingsRow(
                             Glyph.Sort,
                             "No libraries yet",

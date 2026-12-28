@@ -515,7 +515,7 @@ impl Plaivo {
                         .child(label),
                 )
         };
-        let groups = self.sections_in_order(false);
+        let groups = self.shown_sections();
         let multi = groups.len() > 1;
         let active = if self.page == Page::Library {
             self.nav
@@ -540,7 +540,7 @@ impl Plaivo {
             .flex_col()
             .gap(px(2.));
         let mut n = 0usize;
-        for (server_name, rows) in groups {
+        for (server, rows) in groups {
             if multi {
                 libs = libs.child(
                     div()
@@ -555,7 +555,7 @@ impl Plaivo {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::muted())
                         .whitespace_nowrap()
-                        .child(server_name.to_owned()),
+                        .child(server.name.clone()),
                 );
             }
             for x in rows {

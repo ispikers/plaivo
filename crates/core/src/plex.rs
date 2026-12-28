@@ -1756,7 +1756,18 @@ fn best_connection<T: Ord>(
     })
 }
 
+pub fn sort_discovered(servers: &mut [Server]) {
+    servers.sort_by(|a, b| b.owned.cmp(&a.owned).then_with(|| a.cmp_name(b)));
+}
+
 impl Server {
+    pub fn cmp_name(&self, other: &Self) -> std::cmp::Ordering {
+        self.name
+            .to_lowercase()
+            .cmp(&other.name.to_lowercase())
+            .then_with(|| self.id.cmp(&other.id))
+    }
+
     pub fn is_jellyfin(&self) -> bool {
         self.backend == Backend::Jellyfin
     }

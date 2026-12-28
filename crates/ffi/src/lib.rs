@@ -1106,9 +1106,16 @@ impl Plaivo {
             let account = lock(&self.account);
             (account.all_servers(), account.token.is_some())
         };
-        let groups = |all| {
+        let offline = lock(&self.offline);
+        let unlisted = offline.iter().map(|s| Server {
+            id: s.id.clone(),
+            name: s.name.clone(),
+            ..Default::default()
+        });
+        let every: Vec<Server> = servers.iter().cloned().chain(unlisted).collect();
+        let groups = |servers: &[Server], all| {
             settings
-                .sections_in_order(&servers, &sections, all)
+                .sections_in_order(servers, &sections, all)
                 .into_iter()
                 .map(|(srv, rows)| ServerSections {
                     server: srv.id.clone(),
@@ -1119,8 +1126,8 @@ impl Plaivo {
         };
         LibraryLayout {
             home: settings.home_id(&servers, signed_in).map(str::to_owned),
-            shown: groups(false),
-            all: groups(true),
+            shown: groups(&servers, false),
+            all: groups(&every, true),
         }
     }
 
@@ -1204,7 +1211,7 @@ impl Plaivo {
             address: String::new(),
         };
         let mut offline: Vec<ServerInfo> = skipped.iter().filter(|r| !known(r)).map(info).collect();
-        let connected: Vec<Server> = std::thread::scope(|s| {
+        let mut connected: Vec<Server> = std::thread::scope(|s| {
             let probes: Vec<_> = resources
                 .iter()
                 .map(|r| {
@@ -1237,6 +1244,7 @@ impl Plaivo {
                 .chain(kept)
                 .collect()
         });
+        plex::sort_discovered(&mut connected);
         *lock(&self.offline) = offline;
         let save = {
             let mut account = lock(&self.account);
@@ -1397,22 +1405,12 @@ impl Plaivo {
     }
 
     pub fn libraries(&self, cached: bool) -> Vec<Section> {
-        let servers = lock(&self.account).all_servers();
+        let servers = self.active_servers();
         let ctx = self.ctx(cached);
-        let disk = Ctx::new(self.client.clone(), Source::Cache);
-        let hidden = lock(&self.settings).hidden_servers.clone();
         let fetched: Vec<(String, Vec<Section>)> = std::thread::scope(|s| {
             let jobs: Vec<_> = servers
                 .iter()
-                .map(|srv| {
-                    let (skip, disk, ctx) = (hidden.contains(&srv.id), &disk, &ctx);
-                    // A hidden server is only fetched when its sections were never cached, so it can still be unhidden.
-                    let job = s.spawn(move || match skip {
-                        true => srv.sections(disk).or_else(|_| srv.sections(ctx)),
-                        false => srv.sections(ctx),
-                    });
-                    (srv, job)
-                })
+                .map(|srv| (srv, s.spawn(|| srv.sections(&ctx))))
                 .collect();
             jobs.into_iter()
                 .filter_map(|(srv, job)| {
@@ -2400,6 +2398,17 @@ pub fn hide_library(
     settings.set_library_hidden(&id, hidden);
     settings.sync_server_hidden(&server, libraries.iter().map(String::as_str));
     settings
+}
+
+#[uniffi::export]
+pub fn server_summary(
+    settings: Settings,
+    server: String,
+    libraries: Vec<String>,
+    loading: bool,
+) -> String {
+    let libraries: Vec<&str> = libraries.iter().map(String::as_str).collect();
+    settings.server_summary(&server, &libraries, loading)
 }
 
 #[uniffi::export]

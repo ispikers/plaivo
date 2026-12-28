@@ -72,6 +72,8 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import uniffi.plaivo_ffi.Card as MediaCard
 import uniffi.plaivo_ffi.ItemKind
 import uniffi.plaivo_ffi.PlaivoException
@@ -365,48 +367,48 @@ private fun Shell(
     var discoveryError by remember { mutableStateOf<Throwable?>(null) }
     val signInExpired = (discoveryError as? PlaivoException.PlexSignInExpired)?.message
     var askSignIn by remember { mutableStateOf(false) }
-    var retrying by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableIntStateOf(0) }
+    val discovery = remember { Mutex() }
     var offline by remember { mutableStateOf<List<ServerInfo>>(emptyList()) }
-    suspend fun discover() {
-        val found = io { runCatching { core.refreshServers() } }
-        settings = core.settings()
-        found
-            .onSuccess {
-                if (servers != it) changes++
-                servers = it
-                discoveredAt = SystemClock.elapsedRealtime()
-            }
-            .onFailure {
-                if (
-                    it is PlaivoException.PlexSignInExpired &&
-                        (retrying || discoveryError !is PlaivoException.PlexSignInExpired)
-                )
-                    askSignIn = true
-            }
-        discoveryError = found.exceptionOrNull()
-        offline = core.offlineServers()
-        serversLoaded = true
-    }
+    suspend fun discover() =
+        discovery.withLock {
+            settingsApplied()
+            val found = io { runCatching { core.refreshServers() } }
+            settings = core.settings()
+            found
+                .onSuccess {
+                    if (servers != it) changes++
+                    servers = it
+                    discoveredAt = SystemClock.elapsedRealtime()
+                }
+                .onFailure {
+                    if (
+                        it is PlaivoException.PlexSignInExpired &&
+                            (refreshing > 0 || discoveryError !is PlaivoException.PlexSignInExpired)
+                    )
+                        askSignIn = true
+                }
+            discoveryError = found.exceptionOrNull()
+            offline = core.offlineServers()
+            serversLoaded = true
+        }
     LaunchedEffect(refresh) {
         if (libraries.isEmpty()) libraries = io { core.libraries(true) }
         if (serversLoaded && SystemClock.elapsedRealtime() - discoveredAt < REDISCOVER_MS) return@LaunchedEffect
         discover()
         libraries = io { core.libraries(false) }
     }
-    val retry =
-        remember(retrying) {
-            Retry(retrying) {
-                if (!retrying) {
-                    retrying = true
-                    scope.launch {
-                        discover()
-                        changes++
-                        libraries = io { core.libraries(false) }
-                        retrying = false
-                    }
-                }
-            }
+    fun rediscover() {
+        refreshing++
+        scope.launch {
+            discover()
+            changes++
+            libraries = io { core.libraries(false) }
+            refreshing--
         }
+    }
+    val retrying = refreshing > 0
+    val retry = remember(retrying) { Retry(retrying) { if (refreshing == 0) rediscover() } }
     val unreachable = offline.filter { it.id !in settings.hiddenServers }
     val noServer =
         when {
@@ -453,11 +455,14 @@ private fun Shell(
             home,
             settings,
             allLibraries,
+            sections.all,
+            loadingServers = retrying || !serversLoaded,
             signInExpired = signInExpired != null,
             onEdit = { change -> settings = editSettings(change) },
             onSignOut = signOut,
             onPlexSignIn = onPlexSignIn,
             onServersChanged = ::reloadServers,
+            onServerShown = ::rediscover,
             connections = connections,
         )
     }

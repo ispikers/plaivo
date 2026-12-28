@@ -1614,7 +1614,8 @@ impl Plaivo {
             .collect();
         self.offline_servers = skipped
             .iter()
-            .filter(|r| !kept.iter().any(|s| s.id == r.client_identifier))
+            .chain(&resources)
+            .filter(|r| self.account.server(&r.client_identifier).is_none())
             .map(|r| (r.client_identifier.clone(), r.name.clone()))
             .collect();
         if resources.is_empty() {
@@ -1637,11 +1638,7 @@ impl Plaivo {
         .detach();
         for res in resources {
             let (c, t, started) = (self.client.clone(), token.clone(), token.clone());
-            let (id, name, round) = (
-                res.client_identifier.clone(),
-                res.name.clone(),
-                self.probe_gen,
-            );
+            let (id, round) = (res.client_identifier.clone(), self.probe_gen);
             let last = self
                 .account
                 .servers
@@ -1668,16 +1665,13 @@ impl Plaivo {
                         row.2 = if ok { Status::Ok } else { Status::Error };
                     }
                     let previous = this.account.servers.iter().find(|s| s.id == id).cloned();
-                    if !ok && previous.is_none() {
-                        this.offline_servers.push((id.clone(), name));
-                    }
                     let Some(probe) = &mut this.probe else { return };
                     probe.2 |= ok;
                     probe.0.extend(r.ok().or(previous));
                     probe.1 -= 1;
                     if probe.1 == 0 {
                         let (mut list, _, any_ok) = this.probe.take().unwrap();
-                        list.sort_by_key(|x| !x.owned);
+                        plex::sort_discovered(&mut list);
                         this.discovery_done(if any_ok { list } else { Vec::new() }, None, cx);
                     } else {
                         this.check_splash(cx);
@@ -1735,6 +1729,8 @@ impl Plaivo {
         }
         self.servers_error = None;
         self.failed.clear();
+        self.offline_servers
+            .retain(|(id, _)| !list.iter().any(|s| s.id == *id));
         if list != self.account.servers {
             self.account.servers = list;
             self.save_account(cx);
@@ -1759,7 +1755,7 @@ impl Plaivo {
         }
         self.sections
             .retain(|sec| self.servers.iter().any(|s| s.id == sec.server));
-        self.load_sections(false, cx);
+        self.load_sections(cx);
         if self.home_id() != previous_home.as_deref() {
             self.home_ready = false;
         }
@@ -1782,13 +1778,8 @@ impl Plaivo {
         cx.notify();
     }
 
-    pub fn load_sections(&mut self, hidden: bool, cx: &mut Context<Self>) {
-        let servers: Vec<Server> = self
-            .servers
-            .iter()
-            .filter(|s| self.settings.server_hidden(&s.id) == hidden)
-            .cloned()
-            .collect();
+    pub fn load_sections(&mut self, cx: &mut Context<Self>) {
+        let servers: Vec<Server> = self.active_servers().cloned().collect();
         for srv in servers {
             let id = srv.id.clone();
             self.load(
@@ -1829,9 +1820,6 @@ impl Plaivo {
             self.settings.server_hidden(server)
         );
         self.save_settings_soon(cx);
-        if !self.settings.server_hidden(server) {
-            self.discover(cx);
-        }
         if self.home_id() != home.as_deref() {
             self.home_ready = false;
         }
@@ -1843,7 +1831,7 @@ impl Plaivo {
         self.settings.set_server_hidden(id, hidden);
         self.save_settings_soon(cx);
         if !hidden {
-            self.discover(cx);
+            self.refresh_home(cx);
         }
         if self.home_id() != home.as_deref() {
             self.home_ready = false;
@@ -1852,12 +1840,11 @@ impl Plaivo {
         cx.notify();
     }
 
-    pub fn sections_in_order(&self, hidden: bool) -> Vec<(&str, Vec<&SectionInfo>)> {
+    pub fn shown_sections(&self) -> Vec<(&Server, Vec<&SectionInfo>)> {
         self.settings
-            .sections_in_order(&self.servers, &self.sections, hidden)
+            .sections_in_order(&self.servers, &self.sections, false)
             .into_iter()
-            .filter(|(srv, _)| hidden || !plex::is_down(&srv.id))
-            .map(|(srv, rows)| (srv.name.as_str(), rows))
+            .filter(|(srv, _)| !plex::is_down(&srv.id))
             .collect()
     }
 
@@ -1883,9 +1870,6 @@ impl Plaivo {
                 if self.settings_page != category || self.page != Page::Settings {
                     self.settings_scroll = ScrollHandle::new();
                     self.language_keys = Default::default();
-                }
-                if category == Some(Category::Libraries) {
-                    self.load_sections(true, cx);
                 }
                 self.page = Page::Settings;
                 self.settings_page = category;
@@ -2098,7 +2082,7 @@ impl Plaivo {
     }
 
     fn reload_home(&mut self, cx: &mut Context<Self>) {
-        self.load_sections(false, cx);
+        self.load_sections(cx);
         self.load_home(cx);
     }
 

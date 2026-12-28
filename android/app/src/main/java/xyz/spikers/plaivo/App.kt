@@ -66,6 +66,8 @@ fun editSettings(change: (Settings) -> Settings): Settings =
         next
     }
 
+suspend fun settingsApplied() = withContext(settingsWriter) {}
+
 suspend fun <T> io(block: () -> T): T =
     withContext(Dispatchers.IO) {
         try {
