@@ -175,11 +175,7 @@ private fun PickRow(label: String, detail: String, selected: Boolean, focus: Foc
 }
 
 @Composable
-private fun ChoiceModal(
-    title: String,
-    onDismiss: () -> Unit,
-    content: @Composable ColumnScope.(FocusRequester) -> Unit,
-) {
+fun ChoiceModal(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.(FocusRequester) -> Unit) {
     val touch = LocalTouch.current
     val first = remember { FocusRequester() }
     MenuFrame(title, "", rememberScrollState(), false, onDismiss, onDismiss) { content(first) }
@@ -398,6 +394,7 @@ fun SettingsScreen(
     home: ServerInfo?,
     settings: Settings,
     libraries: List<Section>,
+    signInExpired: Boolean,
     onEdit: ((Settings) -> Settings) -> Unit,
     onSignOut: () -> Unit,
     onPlexSignIn: () -> Unit,
@@ -700,22 +697,27 @@ fun SettingsScreen(
                         onClick = { picker = Picker.Relay },
                     )
                     SectionTitle("Accounts")
-                    if (core.signedIn()) {
-                        SettingsRow(Glyph.Person, "Plex", plexName ?: "Signed in")
+                    val signedIn = core.signedIn()
+                    if (signedIn)
+                        SettingsRow(
+                            Glyph.Person,
+                            "Plex",
+                            if (signInExpired) "Sign-in expired" else plexName ?: "Signed in",
+                        )
+                    if (!signedIn || signInExpired)
+                        SettingsRow(
+                            Glyph.Person,
+                            if (signedIn) "Sign in again" else "Sign in with Plex",
+                            if (touch) "Sign in with your browser" else "Link this device at plex.tv/link",
+                            onClick = onPlexSignIn,
+                        )
+                    if (signedIn)
                         SettingsRow(
                             Glyph.Logout,
                             "Sign out of Plex",
                             "Removes this device's Plex sign-in",
                             onClick = onSignOut,
                         )
-                    } else {
-                        SettingsRow(
-                            Glyph.Person,
-                            "Sign in with Plex",
-                            if (touch) "Sign in with your browser" else "Link this device at plex.tv/link",
-                            onClick = onPlexSignIn,
-                        )
-                    }
                     jellyfin.forEach { s ->
                         key(s.id) {
                             Row(

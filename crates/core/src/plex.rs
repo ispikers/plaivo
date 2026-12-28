@@ -1409,6 +1409,32 @@ pub(crate) fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DiscoveryError {
+    SignInExpired,
+    Failed(String),
+}
+
+impl std::fmt::Display for DiscoveryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::SignInExpired => {
+                "Your Plex sign-in has expired. Plaivo can't find your Plex servers until you sign in again."
+            }
+            Self::Failed(msg) => msg,
+        })
+    }
+}
+
+impl From<ureq::Error> for DiscoveryError {
+    fn from(e: ureq::Error) -> Self {
+        match e {
+            ureq::Error::StatusCode(401) => Self::SignInExpired,
+            e => Self::Failed(err(e)),
+        }
+    }
+}
+
 // ureq returns a connection to the pool only once its body is read to the end.
 pub(crate) fn drain(mut r: ureq::http::Response<ureq::Body>) {
     let _ = r.body_mut().read_to_vec();
@@ -1615,9 +1641,13 @@ impl Client {
         url
     }
 
-    pub fn check_pin(&self, id: u64) -> R<Option<String>> {
+    pub fn check_pin(&self, id: u64) -> R<Option<(String, PlexUser)>> {
         let pin: Pin = self.get_json(&format!("{PLEX_TV}/pins/{id}"), None)?;
-        Ok(pin.auth_token.filter(|t| !t.is_empty()))
+        let Some(token) = pin.auth_token.filter(|t| !t.is_empty()) else {
+            return Ok(None);
+        };
+        let user = self.user(&token)?;
+        Ok(Some((token, user)))
     }
 
     pub fn user(&self, token: &str) -> R<PlexUser> {
@@ -1625,11 +1655,9 @@ impl Client {
         Ok(u.into())
     }
 
-    pub fn servers(&self, token: &str) -> R<Vec<Resource>> {
-        let all: Vec<Resource> = self.get_json(
-            &format!("{PLEX_TV}/resources?includeHttps=1&includeRelay=1"),
-            Some(token),
-        )?;
+    pub fn servers(&self, token: &str) -> Result<Vec<Resource>, DiscoveryError> {
+        let url = format!("{PLEX_TV}/resources?includeHttps=1&includeRelay=1");
+        let all: Vec<Resource> = self.get(&url, Some(token)).call()?.body_mut().read_json()?;
         Ok(all
             .into_iter()
             .filter(|r| r.provides.split(',').any(|p| p == "server"))
@@ -3443,6 +3471,17 @@ mod tests {
             (show.kind, show.rating_key.as_str(), show.title.as_str()),
             (ItemKind::Show, "1", "Dexter")
         );
+    }
+
+    #[test]
+    fn only_a_rejected_token_means_the_sign_in_expired() {
+        assert_eq!(
+            DiscoveryError::from(ureq::Error::StatusCode(401)),
+            DiscoveryError::SignInExpired
+        );
+        for e in [ureq::Error::StatusCode(503), ureq::Error::HostNotFound] {
+            assert!(matches!(DiscoveryError::from(e), DiscoveryError::Failed(_)));
+        }
     }
 
     #[test]

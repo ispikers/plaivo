@@ -32,13 +32,25 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug, uniffi::Error)]
 #[uniffi(flat_error)]
 pub enum PlaivoError {
+    PlexSignInExpired,
     Failed(String),
 }
 
 impl std::fmt::Display for PlaivoError {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let PlaivoError::Failed(msg) = self;
-        f.write_str(msg)
+        match self {
+            PlaivoError::PlexSignInExpired => plex::DiscoveryError::SignInExpired.fmt(f),
+            PlaivoError::Failed(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl From<plex::DiscoveryError> for PlaivoError {
+    fn from(e: plex::DiscoveryError) -> Self {
+        match e {
+            plex::DiscoveryError::SignInExpired => PlaivoError::PlexSignInExpired,
+            plex::DiscoveryError::Failed(msg) => PlaivoError::Failed(msg),
+        }
     }
 }
 
@@ -485,6 +497,7 @@ pub struct ServerInfo {
     pub name: String,
     pub owned: bool,
     pub jellyfin: bool,
+    pub address: String,
 }
 
 #[derive(uniffi::Record)]
@@ -785,6 +798,25 @@ pub struct Plaivo {
 }
 
 impl Plaivo {
+    fn signed_in_as(&self, token: String, user: PlexUser) {
+        if lock(&self.account).is_other_plex_user(&user.id) {
+            self.sign_out();
+        }
+        let mut account = lock(&self.account);
+        account.token = Some(token.clone());
+        self.identify(account, &user.id);
+        *lock(&self.plex_user) = Some((token, user));
+    }
+
+    fn identify(&self, mut account: MutexGuard<Account>, plex_id: &str) {
+        let mut settings = lock(&self.settings);
+        account.set_plex_id(plex_id, &mut settings);
+        let (save_account, save_settings) = (account.save_later(), settings.save_later());
+        drop((account, settings));
+        save_account();
+        save_settings();
+    }
+
     fn active_servers(&self) -> Vec<Server> {
         let mut servers = lock(&self.account).all_servers();
         let settings = lock(&self.settings);
@@ -931,19 +963,14 @@ impl Plaivo {
     }
 
     pub fn finish_sign_in(&self, id: u64, link_id: Option<u64>) -> R<bool> {
-        let mut token = self.client.check_pin(id)?;
-        if let (None, Some(link_id)) = (&token, link_id) {
-            token = self.client.check_pin(link_id)?;
+        let mut signed_in = self.client.check_pin(id)?;
+        if let (None, Some(link_id)) = (&signed_in, link_id) {
+            signed_in = self.client.check_pin(link_id)?;
         }
-        let Some(token) = token else {
+        let Some((token, user)) = signed_in else {
             return Ok(false);
         };
-        let save = {
-            let mut account = lock(&self.account);
-            account.token = Some(token);
-            account.save_later()
-        };
-        save();
+        self.signed_in_as(token, user);
         Ok(true)
     }
 
@@ -1138,6 +1165,7 @@ impl Plaivo {
                 name: s.name.clone(),
                 owned: s.owned,
                 jellyfin: s.is_jellyfin(),
+                address: s.uri.clone(),
             })
             .collect()
     }
@@ -1152,17 +1180,9 @@ impl Plaivo {
         };
         let unidentified = lock(&self.account).plex_id.is_empty();
         if unidentified && let Some(user) = self.plex_user() {
-            let saves = {
-                let mut account = lock(&self.account);
-                let mut settings = lock(&self.settings);
-                (account.token.as_ref() == Some(&token)).then(|| {
-                    account.set_plex_id(&user.id, &mut settings);
-                    (account.save_later(), settings.save_later())
-                })
-            };
-            if let Some((save_account, save_settings)) = saves {
-                save_account();
-                save_settings();
+            let account = lock(&self.account);
+            if account.token.as_ref() == Some(&token) {
+                self.identify(account, &user.id);
             }
         }
         let resources = self.client.servers(&token)?;
@@ -1181,6 +1201,7 @@ impl Plaivo {
             name: r.name.clone(),
             owned: r.owned,
             jellyfin: false,
+            address: String::new(),
         };
         let mut offline: Vec<ServerInfo> = skipped.iter().filter(|r| !known(r)).map(info).collect();
         let connected: Vec<Server> = std::thread::scope(|s| {
@@ -3043,6 +3064,38 @@ mod tests {
         lock(&core.settings).home_server = "j1".into();
         core.sign_out();
         assert_eq!(core.settings().home_server, "j1");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn signing_in_again_keeps_the_account_unless_the_user_changed() {
+        use super::{Plaivo, lock};
+        let dir = std::env::temp_dir().join(format!("plaivo-ffi-again-{}", std::process::id()));
+        let core = Plaivo::new(
+            dir.join("config").display().to_string(),
+            dir.join("cache").display().to_string(),
+        );
+        let user = |id: &str| super::PlexUser {
+            id: id.into(),
+            name: id.into(),
+            thumb: None,
+        };
+        core.signed_in_as("expired".into(), user("sam"));
+        lock(&core.account).servers = vec![super::Server {
+            id: "p1".into(),
+            ..Default::default()
+        }];
+        lock(&core.settings).home_server = "p1".into();
+
+        core.signed_in_as("new".into(), user("sam"));
+        assert_eq!(lock(&core.account).token.as_deref(), Some("new"));
+        assert_eq!(core.servers().len(), 1);
+        assert_eq!(core.settings().home_server, "p1");
+
+        core.signed_in_as("other".into(), user("alex"));
+        assert_eq!(lock(&core.account).token.as_deref(), Some("other"));
+        assert!(core.servers().is_empty() && core.settings().home_server.is_empty());
+        assert_eq!(core.plex_user(), Some(user("alex")));
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -83,7 +83,7 @@ impl Render for Root {
                 window.on_next_frame(move |_, cx| cx.notify(id));
             }
             let mini = app.mini_shown().then(|| app.render_mini(cx));
-            let overlays = if app.page == Page::Player {
+            let overlays = if matches!(app.page, Page::Player | Page::Splash) {
                 Vec::new()
             } else {
                 app.render_overlays(window, cx)
@@ -832,7 +832,7 @@ impl Plaivo {
                         cx.listener(|this, _, _, cx| this.navigate(Nav::AddServer, true, cx)),
                     ),
                 )
-                .when(!self.servers.is_empty(), |d| {
+                .when(self.account.has_servers(), |d| {
                     d.child(
                         pill("auth-back", "Back", None, false)
                             .h(px(52.))
@@ -907,8 +907,8 @@ impl Plaivo {
                     .child(div().text_size(px(13.)).text_color(theme::muted()).child(
                         "Home shows Continue Watching and recommendations from this server.",
                     ))
-                    .when_some(self.servers_error.clone(), |d, e| {
-                        d.child(div().text_color(theme::error()).child(e))
+                    .when_some(self.servers_error.as_ref(), |d, e| {
+                        d.child(div().text_color(theme::error()).child(e.to_string()))
                     })
                     .when(self.servers_loading && self.servers.is_empty(), |d| {
                         d.child(

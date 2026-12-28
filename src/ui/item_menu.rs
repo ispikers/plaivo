@@ -1,5 +1,5 @@
 use crate::app::{Nav, Page, Plaivo};
-use crate::plex::{DISCOVER_ID, Item, ItemKind};
+use crate::plex::{DISCOVER_ID, DiscoveryError, Item, ItemKind};
 use crate::settings::Theme;
 use crate::ui::theme::{self, DARK, Icon, LIGHT, OLED, Palette};
 use crate::ui::widgets::{
@@ -40,6 +40,7 @@ pub enum Dialog {
     Theme,
     Relay,
     Pick(Pick),
+    SignInExpired,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -836,6 +837,34 @@ impl Plaivo {
                     }
                 }
                 ("Watch Together relay".into(), rows)
+            }
+            Some(Dialog::SignInExpired) => {
+                let actions =
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(12.))
+                        .pt(px(8.))
+                        .child(pill("expired-sign-out", "Sign out", None, false).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.dialog = None;
+                                this.sign_out(cx);
+                            }),
+                        ))
+                        .child(
+                            pill("expired-sign-in", "Sign in", None, true)
+                                .on_click(cx.listener(|this, _, _, cx| this.open_sign_in(cx))),
+                        );
+                (
+                    "Sign in to Plex again".into(),
+                    vec![
+                        div()
+                            .text_color(theme::muted())
+                            .child(DiscoveryError::SignInExpired.to_string())
+                            .into_any_element(),
+                        actions.into_any_element(),
+                    ],
+                )
             }
             None => return div().into_any_element(),
         };

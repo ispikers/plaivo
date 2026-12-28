@@ -3,13 +3,14 @@ use crate::images::{self, Lru};
 use crate::placement;
 use crate::player::Player;
 use crate::plex::{
-    self, Client, Ctx, DISCOVER_ID, Item, ItemKind, R, SORTS, Server, Sort, Source, WATCHLIST_SORT,
-    initial_sort, sort_items,
+    self, Client, Ctx, DISCOVER_ID, DiscoveryError, Item, ItemKind, R, SORTS, Server, Sort, Source,
+    WATCHLIST_SORT, initial_sort, sort_items,
 };
 use crate::settings::{BLUR_PARAM, CardPrefs, LibrarySection, Settings, ViewMode, library_key};
 use crate::store;
 use crate::ui::add_server::AddServer;
 use crate::ui::input::{InputEvent, TextInput};
+use crate::ui::item_menu::Dialog;
 use crate::ui::services::Services;
 use crate::update::Update;
 use crate::watch::Watch;
@@ -351,7 +352,7 @@ pub struct Plaivo {
     pub servers_loading: bool,
     reload_after_discovery: bool,
     pub offline_servers: Vec<(String, String)>,
-    pub servers_error: Option<SharedString>,
+    pub servers_error: Option<DiscoveryError>,
     pub hero: Vec<Card>,
     pub hero_index: usize,
     hero_task: Option<Task<()>>,
@@ -378,7 +379,7 @@ pub struct Plaivo {
     pub grid_scroll: UniformListScrollHandle,
     pub detail: Option<DetailView>,
     pub menu: Option<crate::ui::item_menu::ItemMenu>,
-    pub dialog: Option<crate::ui::item_menu::Dialog>,
+    pub dialog: Option<Dialog>,
     pub rule_draft: Option<crate::ui::language_rules::RuleDraft>,
     pub playback_draft: Option<crate::ui::playback_rules::PlaybackDraft>,
     pub detail_id: (String, String),
@@ -1280,6 +1281,12 @@ impl Plaivo {
         }
     }
 
+    pub fn open_sign_in(&mut self, cx: &mut Context<Self>) {
+        self.dialog = None;
+        self.page = Page::Auth;
+        self.sign_in(cx);
+    }
+
     pub fn sign_in(&mut self, cx: &mut Context<Self>) {
         let gen_ = self.pin_gen.fetch_add(1, Ordering::Relaxed) + 1;
         self.auth_waiting = true;
@@ -1317,18 +1324,28 @@ impl Plaivo {
         cx.notify();
     }
 
-    fn sign_in_done(&mut self, gen_: u64, r: R<Option<String>>, cx: &mut Context<Self>) {
+    fn sign_in_done(
+        &mut self,
+        gen_: u64,
+        r: R<Option<(String, plex::PlexUser)>>,
+        cx: &mut Context<Self>,
+    ) {
         if self.pin_gen.load(Ordering::Relaxed) != gen_ {
             return;
         }
         self.auth_waiting = false;
         match r {
-            Ok(Some(token)) => {
+            Ok(Some((token, user))) => {
                 log::info!("sign-in: approved");
+                if self.account.is_other_plex_user(&user.id) {
+                    self.sign_out(cx);
+                }
                 self.account.token = Some(token);
-                self.save_account(cx);
+                self.servers_error = None;
+                self.dialog = None;
                 self.begin_splash(cx);
-                self.discover(cx);
+                self.identify(user, cx);
+                self.refresh_home(cx);
             }
             Ok(None) => {}
             Err(e) => self.auth_error = Some(format!("Sign-in failed: {e}").into()),
@@ -1338,7 +1355,7 @@ impl Plaivo {
     pub fn cancel_sign_in(&mut self, cx: &mut Context<Self>) {
         self.pin_gen.fetch_add(1, Ordering::Relaxed);
         self.auth_waiting = false;
-        if !self.servers.is_empty()
+        if self.account.has_servers()
             && let Some(nav) = self.nav.last().cloned()
         {
             self.navigate(nav, false, cx);
@@ -1564,7 +1581,9 @@ impl Plaivo {
         if resources.is_empty() {
             return self.discovery_done(
                 Vec::new(),
-                Some("No Plex Media Servers found on this account.".into()),
+                Some(DiscoveryError::Failed(
+                    "No Plex Media Servers found on this account.".into(),
+                )),
                 cx,
             );
         }
@@ -1669,20 +1688,29 @@ impl Plaivo {
         cx.notify();
     }
 
-    fn discovery_done(&mut self, list: Vec<Server>, error: Option<String>, cx: &mut Context<Self>) {
+    fn discovery_done(
+        &mut self,
+        list: Vec<Server>,
+        error: Option<DiscoveryError>,
+        cx: &mut Context<Self>,
+    ) {
         self.servers_loading = false;
         let reload = std::mem::take(&mut self.reload_after_discovery);
         if let Some(sp) = &mut self.splash {
             sp.probes_done = true;
         }
         if list.is_empty() {
-            let e = error.unwrap_or_else(|| "None of your Plex servers are reachable.".into());
+            let e = error.unwrap_or_else(|| {
+                DiscoveryError::Failed("None of your Plex servers are reachable.".into())
+            });
+            log::warn!("server discovery failed: {e}");
+            if e == DiscoveryError::SignInExpired {
+                self.dialog = Some(Dialog::SignInExpired);
+            }
+            self.servers_error = Some(e);
             if self.servers.is_empty() {
-                self.servers_error = Some(e.into());
                 self.fail_splash(cx);
             } else {
-                log::warn!("server discovery failed, keeping cached connections: {e}");
-                self.servers_error = Some(e.into());
                 if reload {
                     self.reload_home(cx);
                 }
@@ -1704,8 +1732,8 @@ impl Plaivo {
     }
 
     pub fn set_servers(&mut self, cx: &mut Context<Self>) {
-        let previous_home = self.home_server();
-        self.servers = self.account.all_servers();
+        let previous_home = self.home_id().map(str::to_owned);
+        let previous = std::mem::replace(&mut self.servers, self.account.all_servers());
         let list = self.servers.clone();
         self.with_downloads(cx, move |d| d.set_servers(&list));
         if self.server(&self.settings.home_server).is_none()
@@ -1717,11 +1745,10 @@ impl Plaivo {
         self.sections
             .retain(|sec| self.servers.iter().any(|s| s.id == sec.server));
         self.load_sections(false, cx);
-        let home = self.home_server();
-        if previous_home.as_ref().map(|s| &s.id) != home.as_ref().map(|s| &s.id) {
+        if self.home_id() != previous_home.as_deref() {
             self.home_ready = false;
         }
-        if previous_home != home || !self.home_ready {
+        if !self.home_ready || self.active_servers().any(|s| !previous.contains(s)) {
             self.load_home(cx);
         }
     }

@@ -1,5 +1,5 @@
 use crate::app::{Nav, Page, Plaivo, join, poll_until};
-use crate::plex::{R, Server};
+use crate::plex::{DiscoveryError, R, Server};
 use crate::prefs;
 use crate::ui::input::{InputEvent, TextInput};
 use crate::ui::settings::note;
@@ -412,26 +412,32 @@ impl Plaivo {
     }
 
     pub fn account_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let sign_in = |label: &'static str, primary| {
+            pill("sign-in", label, None, primary)
+                .on_click(cx.listener(|this, _, _, cx| this.open_sign_in(cx)))
+        };
+        let expired = self.servers_error == Some(DiscoveryError::SignInExpired);
         let plex = match self.account.token {
             Some(_) => row(
                 "plex-account",
                 Some(Icon::Person),
                 "Plex",
-                self.watch
-                    .account_name
-                    .clone()
-                    .unwrap_or_else(|| "Signed in".into()),
+                if expired {
+                    "Sign-in expired".into()
+                } else {
+                    self.watch
+                        .account_name
+                        .clone()
+                        .unwrap_or_else(|| "Signed in".into())
+                },
             )
+            .when(expired, |d| d.child(sign_in("Sign in again", true)))
             .child(
                 pill("sign-out", "Sign out", Some(Icon::Logout), false)
                     .on_click(cx.listener(|this, _, _, cx| this.sign_out(cx))),
             ),
-            None => row("plex-account", Some(Icon::Person), "Plex", "Not signed in").child(
-                pill("sign-in", "Sign in", None, false).on_click(cx.listener(|this, _, _, cx| {
-                    this.page = Page::Auth;
-                    this.sign_in(cx);
-                })),
-            ),
+            None => row("plex-account", Some(Icon::Person), "Plex", "Not signed in")
+                .child(sign_in("Sign in", false)),
         };
         let jellyfin = self.account.jellyfin.iter().map(|s| {
             let id = s.id.clone();

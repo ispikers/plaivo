@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -46,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -359,16 +361,28 @@ private fun Shell(
         reloadServers()
     }
     var discoveredAt by remember { mutableLongStateOf(0L) }
-    var discoveryFailed by remember { mutableStateOf(false) }
+    var discoveryError by remember { mutableStateOf<Throwable?>(null) }
+    val signInExpired = (discoveryError as? PlaivoException.PlexSignInExpired)?.message
+    var askSignIn by remember { mutableStateOf(false) }
+    var retrying by remember { mutableStateOf(false) }
     var offline by remember { mutableStateOf<List<ServerInfo>>(emptyList()) }
     suspend fun discover() {
         val found = io { runCatching { core.refreshServers() } }
         settings = core.settings()
-        found.onSuccess {
-            servers = it
-            discoveredAt = SystemClock.elapsedRealtime()
-        }
-        discoveryFailed = found.isFailure
+        found
+            .onSuccess {
+                if (servers != it) changes++
+                servers = it
+                discoveredAt = SystemClock.elapsedRealtime()
+            }
+            .onFailure {
+                if (
+                    it is PlaivoException.PlexSignInExpired &&
+                        (retrying || discoveryError !is PlaivoException.PlexSignInExpired)
+                )
+                    askSignIn = true
+            }
+        discoveryError = found.exceptionOrNull()
         offline = core.offlineServers()
         serversLoaded = true
     }
@@ -378,7 +392,6 @@ private fun Shell(
         discover()
         libraries = io { core.libraries(false) }
     }
-    var retrying by remember { mutableStateOf(false) }
     val retry =
         remember(retrying) {
             Retry(retrying) {
@@ -396,7 +409,8 @@ private fun Shell(
     val unreachable = offline.filter { it.id !in settings.hiddenServers }
     val noServer =
         when {
-            discoveryFailed -> "Couldn't load your Plex servers."
+            signInExpired != null -> signInExpired
+            discoveryError != null -> "Couldn't load your Plex servers."
             unreachable.isNotEmpty() && context.localNetworkDenied() ->
                 "Allow Nearby devices for Plaivo in Android settings to reach servers on your network."
             unreachable.size == 1 -> "Can't reach ${unreachable.single().name} right now."
@@ -407,7 +421,7 @@ private fun Shell(
     val openAddServer = {
         if (touch) pages = pages + SubPage.AddServer else screen = Screen.AddServer(fromContent = true)
     }
-    val addServer = openAddServer.takeIf { servers.isEmpty() && !discoveryFailed && offline.isEmpty() }
+    val addServer = openAddServer.takeIf { servers.isEmpty() && discoveryError == null && offline.isEmpty() }
     val sections = remember(servers, offline, libraries, settings) { core.libraryLayout(settings, libraries) }
     val home = servers.firstOrNull { it.id == sections.home }
     val allLibraries = remember(sections) { sections.all.flatMap { it.sections } }
@@ -438,6 +452,7 @@ private fun Shell(
             home,
             settings,
             allLibraries,
+            signInExpired = signInExpired != null,
             onEdit = { change -> settings = editSettings(change) },
             onSignOut = signOut,
             onPlexSignIn = onPlexSignIn,
@@ -658,6 +673,23 @@ private fun Shell(
             onChanged = { changes++ },
             openDetail = { pages = pages + SubPage.Detail(card.server, it) },
         )
+    }
+    if (askSignIn && signInExpired != null)
+        SignInExpiredModal(signInExpired, onPlexSignIn, signOut, onDismiss = { askSignIn = false })
+}
+
+@Composable
+private fun SignInExpiredModal(message: String, onSignIn: () -> Unit, onSignOut: () -> Unit, onDismiss: () -> Unit) {
+    ChoiceModal("Sign in to Plex again", onDismiss) { first ->
+        Text(message, color = Palette.muted)
+        if (LocalTouch.current) {
+            PrimaryButton("Sign in", true, onSignIn)
+            ActionButton("Sign out", onSignOut, Modifier.fillMaxWidth())
+        } else
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ActionButton("Sign in", onSignIn, Modifier.focusRequester(first))
+                ActionButton("Sign out", onSignOut)
+            }
     }
 }
 

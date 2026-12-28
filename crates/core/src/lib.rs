@@ -83,6 +83,10 @@ impl Account {
         }
     }
 
+    pub fn is_other_plex_user(&self, id: &str) -> bool {
+        !self.plex_id.is_empty() && self.plex_id != id
+    }
+
     pub fn set_plex_id(&mut self, id: &str, settings: &mut Settings) -> bool {
         id.clone_into(&mut self.plex_id);
         let Some(prefs) = self.signed_out_prefs.remove(id) else {
@@ -271,8 +275,11 @@ mod tests {
         };
 
         let before = state(&s);
+        assert!(!a.is_other_plex_user("sam"));
         assert!(!a.set_plex_id("sam", &mut s));
         assert_eq!(state(&s), before);
+        assert!(!a.is_other_plex_user("sam"));
+        assert!(a.is_other_plex_user("alex"));
 
         a.forget_plex(&mut s);
         assert!(a.plex_id.is_empty());
