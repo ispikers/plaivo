@@ -2967,6 +2967,19 @@ pub fn rust_license_text(index: u32) -> String {
 
 #[cfg(test)]
 mod tests {
+    // `store::set_dirs` only takes effect once per process, so every core here shares a folder and may load another test's files.
+    fn signed_out_core() -> std::sync::Arc<super::Plaivo> {
+        let dir = std::env::temp_dir().join("plaivo-ffi-tests");
+        let core = super::Plaivo::new(
+            dir.join("config").display().to_string(),
+            dir.join("cache").display().to_string(),
+        );
+        *super::lock(&core.account) = super::Account::default();
+        *super::lock(&core.settings) = super::Settings::default();
+        *super::lock(&core.show_tracks) = super::ShowTracks::default();
+        core
+    }
+
     #[test]
     fn rows_drop_duplicate_titles_and_cards() {
         use super::{Hub, Item, Server, Settings, rows};
@@ -3029,12 +3042,8 @@ mod tests {
 
     #[test]
     fn show_ids_fall_back_once_then_track_until_stopped_and_sign_out_forgets() {
-        use super::{Media, Plaivo, PlayState, lock};
-        let dir = std::env::temp_dir().join(format!("plaivo-ffi-shows-{}", std::process::id()));
-        let core = Plaivo::new(
-            dir.join("config").display().to_string(),
-            dir.join("cache").display().to_string(),
-        );
+        use super::{Media, PlayState, lock};
+        let core = signed_out_core();
         let id = ("nowhere".to_owned(), "1".to_owned());
         let episode = Media {
             season: Some(1),
@@ -3073,17 +3082,12 @@ mod tests {
         lock(&core.settings).home_server = "j1".into();
         core.sign_out();
         assert_eq!(core.settings().home_server, "j1");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn signing_in_again_keeps_the_account_unless_the_user_changed() {
-        use super::{Plaivo, lock};
-        let dir = std::env::temp_dir().join(format!("plaivo-ffi-again-{}", std::process::id()));
-        let core = Plaivo::new(
-            dir.join("config").display().to_string(),
-            dir.join("cache").display().to_string(),
-        );
+        use super::lock;
+        let core = signed_out_core();
         let user = |id: &str| super::PlexUser {
             id: id.into(),
             name: id.into(),
@@ -3105,17 +3109,12 @@ mod tests {
         assert_eq!(lock(&core.account).token.as_deref(), Some("other"));
         assert!(core.servers().is_empty() && core.settings().home_server.is_empty());
         assert_eq!(core.plex_user(), Some(user("alex")));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn discover_needs_a_plex_sign_in() {
-        use super::{DISCOVER_ID, Plaivo, lock};
-        let dir = std::env::temp_dir().join(format!("plaivo-ffi-discover-{}", std::process::id()));
-        let core = Plaivo::new(
-            dir.join("config").display().to_string(),
-            dir.join("cache").display().to_string(),
-        );
+        use super::{DISCOVER_ID, lock};
+        let core = signed_out_core();
         assert!(core.server(DISCOVER_ID).is_err());
         lock(&core.account).token = Some("t".into());
         let discover = core.server(DISCOVER_ID).unwrap();
@@ -3124,17 +3123,12 @@ mod tests {
             (DISCOVER_ID, "t")
         );
         assert!(core.find_owned("p1".into(), "1".into()).unwrap().is_none());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn set_settings_hides_and_unhides_an_unlisted_server() {
-        use super::{Plaivo, Section, hide_server, lock};
-        let dir = std::env::temp_dir().join(format!("plaivo-ffi-hide-{}", std::process::id()));
-        let core = Plaivo::new(
-            dir.join("config").display().to_string(),
-            dir.join("cache").display().to_string(),
-        );
+        use super::{Section, hide_server, lock};
+        let core = signed_out_core();
         lock(&core.sections).insert(
             "listed".into(),
             vec![Section {
@@ -3152,17 +3146,12 @@ mod tests {
         assert!(core.settings().library_hidden("listed/1"));
         core.set_settings(hide_server(core.settings(), "off".into(), false));
         assert!(!core.settings().server_hidden("off") && core.settings().server_hidden("listed"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn libraries_keep_an_unreachable_servers_last_sections() {
-        use super::{Plaivo, Section, lock};
-        let dir = std::env::temp_dir().join(format!("plaivo-ffi-sections-{}", std::process::id()));
-        let core = Plaivo::new(
-            dir.join("config").display().to_string(),
-            dir.join("cache").display().to_string(),
-        );
+        use super::{Section, lock};
+        let core = signed_out_core();
         lock(&core.account).servers.push(plaivo_core::plex::Server {
             id: "p1".into(),
             uri: "http://127.0.0.1:9".into(),
@@ -3184,7 +3173,6 @@ mod tests {
             ["p1/1"]
         );
         assert!(!lock(&core.sections).contains_key("gone"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
