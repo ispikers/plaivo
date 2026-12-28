@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.storage.StorageManager
 import android.text.format.Formatter
 import android.util.Log
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -229,16 +228,10 @@ fun download(context: Context, server: String, key: String, scope: DownloadScope
     ) {
         (context as? Activity)?.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
     }
-    val app = context.applicationContext
     background.launch {
         val error = runCatching { core.download(server, key, scope) }.exceptionOrNull()
         withContext(Dispatchers.Main) {
-            Toast.makeText(
-                    app,
-                    error?.let { "Could not download: ${it.message}" } ?: "Added to Downloads",
-                    Toast.LENGTH_SHORT,
-                )
-                .show()
+            Messages.toast(error?.let { "Could not download: ${it.message}" } ?: "Added to Downloads")
         }
     }
 }

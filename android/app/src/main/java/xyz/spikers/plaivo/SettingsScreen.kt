@@ -1,6 +1,5 @@
 package xyz.spikers.plaivo
 
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -590,9 +589,7 @@ fun SettingsScreen(
         scope.launch {
             accountWrites
                 .withLock { io { runCatching { core.setAccountLanguages(p) } } }
-                .onFailure {
-                    Toast.makeText(context, "Could not save to your account: ${it.message}", Toast.LENGTH_LONG).show()
-                }
+                .onFailure { Messages.toast("Could not save to your account: ${it.message}") }
         }
     }
     fun toggleLanguage(code: String, subtitles: Boolean) {

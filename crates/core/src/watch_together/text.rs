@@ -154,6 +154,20 @@ pub fn mismatch_text(delta_ms: i64) -> String {
 }
 
 impl Event {
+    pub fn is_interruption(&self) -> bool {
+        match self {
+            Event::Ended { reason, .. } => match reason {
+                EndReason::Ended | EndReason::Kicked | EndReason::Expired | EndReason::Lost => true,
+                EndReason::Left | EndReason::Replaced => false,
+            },
+            Event::Action { .. }
+            | Event::ParticipantJoined(_)
+            | Event::ParticipantLeft(_)
+            | Event::Error(_)
+            | Event::Failed(_) => false,
+        }
+    }
+
     pub fn text(&self, s: &PartyState) -> Option<String> {
         match self {
             Event::Action { by_me: true, .. } => None,
@@ -302,6 +316,26 @@ mod tests {
         assert!(!at(MatchState::Matched, 0, live).offset_adjustable());
         assert!(at(MatchState::Matched, 200, live).offset_adjustable());
         assert!(!at(MatchState::Searching, 200, live).offset_adjustable());
+    }
+
+    #[test]
+    fn only_a_room_closed_on_me_interrupts() {
+        let ended = |reason| Event::Ended {
+            reason,
+            error: None,
+        };
+        for reason in [
+            EndReason::Ended,
+            EndReason::Kicked,
+            EndReason::Expired,
+            EndReason::Lost,
+        ] {
+            assert!(ended(reason).is_interruption() && reason.text().is_some());
+        }
+        for reason in [EndReason::Left, EndReason::Replaced] {
+            assert!(!ended(reason).is_interruption());
+        }
+        assert!(!Event::Failed(PartyError::local(ErrorCode::RoomNotFound)).is_interruption());
     }
 
     #[test]

@@ -969,6 +969,21 @@ impl Plaivo {
         cx.notify();
     }
 
+    pub fn notify(
+        &mut self,
+        title: &'static str,
+        text: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let text = text.into();
+        log::info!("notice: {title}: {text}");
+        self.dialog = Some(Dialog::Notice { title, text });
+        if self.page == Page::Player {
+            self.wake_controls(cx);
+        }
+        cx.notify();
+    }
+
     pub fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
         self.toast = None;
         self.toast_task = None;

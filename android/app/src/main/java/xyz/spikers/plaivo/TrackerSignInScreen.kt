@@ -2,7 +2,6 @@ package xyz.spikers.plaivo
 
 import android.content.Intent
 import android.os.SystemClock
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -69,7 +68,7 @@ fun TrackerSignInScreen(service: Service, onClose: () -> Unit) {
             when (val r = io { s.session.poll() }) {
                 is TrackerPoll.Pending -> interval = r.intervalSecs.toLong()
                 is TrackerPoll.Done -> {
-                    Toast.makeText(context, "Connected to ${serviceLabel(service)}", Toast.LENGTH_SHORT).show()
+                    Messages.toast("Connected to ${serviceLabel(service)}")
                     return@LaunchedEffect onClose()
                 }
                 is TrackerPoll.Failed -> {

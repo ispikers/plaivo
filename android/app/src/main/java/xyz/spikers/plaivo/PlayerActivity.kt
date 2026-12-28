@@ -10,10 +10,10 @@ import android.content.res.Configuration
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -21,6 +21,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -272,8 +275,7 @@ class PlayerActivity : ComponentActivity() {
                     }
                     if (fellBack && playback?.transcodeSession == null) return
                     if (error.errorCode in 3000..5999 && fallBack(error.errorCodeName)) return
-                    Toast.makeText(this@PlayerActivity, "Playback error: ${error.errorCodeName}", Toast.LENGTH_LONG)
-                        .show()
+                    Messages.notice("Playback stopped", "Playback error: ${error.errorCodeName}")
                     finish()
                 }
             }
@@ -298,7 +300,15 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
         )
-        setContent { CompositionLocalProvider(LocalTouch provides touch) { PlaivoTheme { PlayerScreen(this) } } }
+        setContent {
+            CompositionLocalProvider(LocalTouch provides touch) {
+                PlaivoTheme {
+                    PlayerScreen(this)
+                    ToastHost(Modifier.padding(top = 64.dp), Alignment.TopCenter)
+                    NoticeHost()
+                }
+            }
+        }
         play(server, key, if (intent.getBooleanExtra(EXTRA_FROM_START, false)) 0L else null)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -317,7 +327,7 @@ class PlayerActivity : ComponentActivity() {
         if (p.transcodeSession != null || fellBack) return false
         fellBack = true
         android.util.Log.i("Plaivo", "direct play failed ($reason), transcoding ${p.key}")
-        Toast.makeText(this, "This device can't play the file directly. Transcoding…", Toast.LENGTH_SHORT).show()
+        Messages.toast("This device can't play the file directly. Transcoding…")
         val at = exo.currentPosition.coerceAtLeast(0)
         val tracks = carriedTracks()
         exo.stop()
@@ -349,7 +359,7 @@ class PlayerActivity : ComponentActivity() {
                         Watch.failed(server, key)
                         if (advancing) upNextCancelled = true
                         advancing = false
-                        Toast.makeText(this@PlayerActivity, e.message, Toast.LENGTH_LONG).show()
+                        Messages.toast(e.message)
                         if (playback == null || forceTranscode) finish()
                         return@launch
                     }
@@ -873,7 +883,7 @@ class PlayerActivity : ComponentActivity() {
                     withContext(reports) { core.report(p.server, p.key, state, time, p.durationMs, p.transcodeSession) }
                         ?: return@launch
                 if (playback !== p || ended === p) return@launch
-                Toast.makeText(this@PlayerActivity, terminated, Toast.LENGTH_LONG).show()
+                Messages.notice("Playback stopped", terminated)
                 finish()
             }
     }

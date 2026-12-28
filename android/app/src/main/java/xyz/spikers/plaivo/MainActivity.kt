@@ -8,7 +8,6 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -149,6 +148,8 @@ class MainActivity : ComponentActivity() {
                                     onDone = enter,
                                 )
                         }
+                        ToastHost(if (touch) Modifier.padding(bottom = 80.dp) else Modifier)
+                        NoticeHost()
                     }
                 }
             }
@@ -357,7 +358,7 @@ private fun Shell(
         scope.launch { libraries = io { core.libraries(false) } }
     }
     val serverAdded = { name: String ->
-        Toast.makeText(context, "Added $name", Toast.LENGTH_SHORT).show()
+        Messages.toast("Added $name")
         reloadServers()
     }
     var discoveredAt by remember { mutableLongStateOf(0L) }

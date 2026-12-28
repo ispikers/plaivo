@@ -77,27 +77,28 @@ impl Root {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page_dirty = std::mem::take(&mut self.page_dirty);
-        let (page, picking, focus, mini, overlays, toast) = self.app.update(cx, |app, cx| {
+        let (page, typing, focus, mini, overlays, toast) = self.app.update(cx, |app, cx| {
             if app.start_frame(window, page_dirty) {
                 let id = cx.entity_id();
                 window.on_next_frame(move |_, cx| cx.notify(id));
             }
             let mini = app.mini_shown().then(|| app.render_mini(cx));
-            let overlays = if matches!(app.page, Page::Player | Page::Splash) {
-                Vec::new()
-            } else {
-                app.render_overlays(window, cx)
+            let notice = app.notice_open();
+            let overlays = match app.page {
+                Page::Splash => Vec::new(),
+                Page::Player if !notice => Vec::new(),
+                _ => app.render_overlays(window, cx),
             };
             let lift = if mini.is_some() { theme::MINI_BAR } else { 0. };
             let toast = app
                 .toast
                 .clone()
                 .map(|msg| app.render_toast(msg, lift, cx).into_any_element());
-            let picking = app.language_picker_open();
-            (app.page, picking, app.focus.clone(), mini, overlays, toast)
+            let typing = notice || app.language_picker_open();
+            (app.page, typing, app.focus.clone(), mini, overlays, toast)
         });
         let context = match page {
-            Page::Player if !picking => Some(keymap::PLAYER),
+            Page::Player if !typing => Some(keymap::PLAYER),
             Page::Logs => Some(keymap::LOGS),
             _ => None,
         };
@@ -347,6 +348,13 @@ impl Plaivo {
 
     // Space stays a raw key: tap pauses on release and hold boosts, which a binding can't express.
     fn on_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.page != Page::Splash && self.notice_open() {
+            if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                self.dialog = None;
+                cx.notify();
+            }
+            return cx.stop_propagation();
+        }
         if self.override_list_open() && self.override_language_key(&ev.keystroke, cx) {
             return cx.stop_propagation();
         }

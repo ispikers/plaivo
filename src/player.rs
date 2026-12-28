@@ -1770,17 +1770,22 @@ impl Plaivo {
     }
 
     fn hide_controls(&mut self, cx: &mut Context<Self>) -> Option<Duration> {
-        let p = &mut self.player;
+        let p = &self.player;
         let left = p.controls_until.map_or(Duration::ZERO, |t| {
             t.saturating_duration_since(Instant::now())
         });
         if !left.is_zero() {
             return Some(left);
         }
-        if p.paused || p.panel.is_some() || self.view.seek_drag.is_some() || self.view.volume_drag {
+        if p.paused
+            || p.panel.is_some()
+            || self.view.seek_drag.is_some()
+            || self.view.volume_drag
+            || self.notice_open()
+        {
             return Some(CONTROLS_FOR);
         }
-        p.controls = false;
+        self.player.controls = false;
         cx.notify();
         None
     }
@@ -1890,7 +1895,7 @@ impl Plaivo {
             this.update(cx, |this, cx| {
                 if let Some(msg) = terminated.filter(|_| this.player.play_gen == play_gen) {
                     this.stop_playback(cx);
-                    this.toast(msg, cx);
+                    this.notify("Playback stopped", msg, cx);
                 } else if refresh {
                     this.load_home(cx);
                     if stopped {
@@ -2085,9 +2090,6 @@ impl Plaivo {
                 log::info!("playback ended eof={eof} error={error:?}");
                 self.player.video_ready = false;
                 if self.playing() && !self.player.advancing && (eof || error.is_some()) {
-                    if let Some(e) = error {
-                        self.toast(format!("Playback error: {e}"), cx);
-                    }
                     match self.neighbor(1).filter(|_| {
                         eof && self.settings.autoplay_next
                             && !self.player.up_next_cancelled
@@ -2095,6 +2097,9 @@ impl Plaivo {
                     }) {
                         Some(next) => self.play_card(next, cx),
                         None => self.stop_playback(cx),
+                    }
+                    if let Some(e) = error {
+                        self.notify("Playback stopped", format!("Playback error: {e}"), cx);
                     }
                 }
                 true

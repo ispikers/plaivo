@@ -206,6 +206,7 @@ pub struct Party {
     rev: i64,
     epoch: Option<i64>,
     own_media: Option<Media>,
+    ending: bool,
     pending_media: Option<(Media, i64, bool)>,
     waiting_media: Option<(Media, i64, bool)>,
     feed: Option<(PlayerFeed, i64)>,
@@ -259,6 +260,7 @@ impl Party {
             rev: 0,
             epoch: None,
             own_media: None,
+            ending: false,
             pending_media: None,
             waiting_media: None,
             feed: None,
@@ -469,6 +471,7 @@ impl Party {
             ServerMsg::Error(e) => self.on_error(e.into(), now),
             ServerMsg::Closed(reason) if self.state.connection == Connection::Connected => {
                 let reason = match reason.as_str() {
+                    "ended" if self.ending && self.state.is_host() => EndReason::Left,
                     "kicked" => EndReason::Kicked,
                     "expired" => EndReason::Expired,
                     _ => EndReason::Ended,
@@ -888,7 +891,9 @@ impl Party {
     }
 
     pub fn end_room(&mut self) -> Result<(), PartyError> {
-        self.host_send(ClientMsg::End)
+        self.host_send(ClientMsg::End)?;
+        self.ending = true;
+        Ok(())
     }
 
     pub fn transfer_host(&mut self, peer_id: &str) -> Result<(), PartyError> {
@@ -967,6 +972,7 @@ impl Party {
         self.clock = None;
         self.old_clock = None;
         self.rev = 0;
+        self.ending = false;
         self.epoch = None;
         self.pending_media = None;
         self.waiting_media = None;
@@ -1950,6 +1956,20 @@ mod tests {
             p.on_text(5, &json!({"type": "closed", "reason": reason}).to_string());
             assert_eq!(ended(&mut p), Some(end), "{reason}");
         }
+    }
+
+    #[test]
+    fn ending_the_room_yourself_counts_as_leaving() {
+        let closed = r#"{"type":"closed","reason":"ended"}"#;
+        let mut host = joined(0, snapshot(1, 0, "idle", 0, 0, true), Value::Null);
+        host.end_room().unwrap();
+        host.on_text(5, closed);
+        assert_eq!(ended(&mut host), Some(EndReason::Left));
+
+        let mut guest = joined(0, snapshot(1, 0, "idle", 0, 0, false), Value::Null);
+        assert!(guest.end_room().is_err());
+        guest.on_text(5, closed);
+        assert_eq!(ended(&mut guest), Some(EndReason::Ended));
     }
 
     #[test]

@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 pub trait WatchListener: Send + Sync {
     fn state(&self, state: WatchState);
     fn notice(&self, text: String);
+    fn interrupted(&self, text: String);
     fn room_gone(&self);
     fn command(&self, command: WatchCommand);
 }
@@ -346,8 +347,10 @@ fn deliver(listener: &dyn WatchListener, shared: &Mutex<PartyState>, update: Upd
                 listener.room_gone();
             }
             let text = e.text(&lock(shared));
-            if let Some(text) = text {
-                listener.notice(text);
+            match text {
+                Some(text) if e.is_interruption() => listener.interrupted(text),
+                Some(text) => listener.notice(text),
+                None => {}
             }
         }
         Update::Player(c) => listener.command(match c {

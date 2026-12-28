@@ -1,7 +1,5 @@
 package xyz.spikers.plaivo
 
-import android.content.Context
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
@@ -81,7 +79,7 @@ data class MenuTarget(val server: String, val key: String, val kind: ItemKind, v
 val MediaCard.menuTarget
     get() = MenuTarget(server, key, kind, title, subtitle)
 
-class ItemActions(private val app: Context, private val onChanged: State<() -> Unit>) {
+class ItemActions(private val onChanged: State<() -> Unit>) {
     private var busy = false
 
     fun <T> run(call: () -> T, message: (Result<T>) -> String): Boolean {
@@ -91,7 +89,7 @@ class ItemActions(private val app: Context, private val onChanged: State<() -> U
             val result = runCatching(call)
             withContext(Dispatchers.Main) {
                 busy = false
-                Toast.makeText(app, message(result), Toast.LENGTH_SHORT).show()
+                Messages.toast(message(result))
                 if (result.isSuccess) onChanged.value()
             }
         }
@@ -104,9 +102,8 @@ class ItemActions(private val app: Context, private val onChanged: State<() -> U
 
 @Composable
 fun rememberItemActions(onChanged: () -> Unit): ItemActions {
-    val app = LocalContext.current.applicationContext
     val changed = rememberUpdatedState(onChanged)
-    return remember(app) { ItemActions(app, changed) }
+    return remember { ItemActions(changed) }
 }
 
 private enum class MenuPage(val opener: Action?) {

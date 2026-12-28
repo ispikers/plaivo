@@ -712,7 +712,10 @@ fun FullPage(onBack: () -> Unit, content: @Composable () -> Unit) {
         onDismissRequest = onBack,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Box(Modifier.fillMaxSize().background(Palette.bg)) { content() }
+        Box(Modifier.fillMaxSize().background(Palette.bg)) {
+            content()
+            ToastHost()
+        }
     }
 }
 

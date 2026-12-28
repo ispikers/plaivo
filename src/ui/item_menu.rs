@@ -41,6 +41,10 @@ pub enum Dialog {
     Relay,
     Pick(Pick),
     SignInExpired,
+    Notice {
+        title: &'static str,
+        text: SharedString,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -344,6 +348,10 @@ impl Plaivo {
     pub fn open_theme_picker(&mut self, cx: &mut Context<Self>) {
         self.dialog = Some(Dialog::Theme);
         cx.notify();
+    }
+
+    pub fn notice_open(&self) -> bool {
+        matches!(self.dialog, Some(Dialog::Notice { .. }))
     }
 
     pub fn close_overlays(&mut self) -> bool {
@@ -866,6 +874,26 @@ impl Plaivo {
                     ],
                 )
             }
+            Some(Dialog::Notice { title, text }) => (
+                (*title).into(),
+                vec![
+                    div()
+                        .text_color(theme::muted())
+                        .child(text.clone())
+                        .into_any_element(),
+                    div()
+                        .flex()
+                        .justify_end()
+                        .pt(px(8.))
+                        .child(pill("notice-ok", "OK", None, true).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.dialog = None;
+                                cx.notify();
+                            },
+                        )))
+                        .into_any_element(),
+                ],
+            ),
             None => return div().into_any_element(),
         };
         let hug = matches!(self.dialog, Some(Dialog::Rate { .. }));

@@ -530,6 +530,7 @@ impl Plaivo {
 
     fn watch_event(&mut self, event: Event, cx: &mut Context<Self>) {
         let text = event.text(&self.watch.state);
+        let interruption = event.is_interruption();
         let text = match event {
             Event::Error(_) => {
                 self.watch.resuming = false;
@@ -545,7 +546,9 @@ impl Plaivo {
             _ => text,
         };
         if let Some(text) = text {
-            if self.page == Page::Player {
+            if interruption {
+                self.notify("Watch Together", text, cx);
+            } else if self.page == Page::Player {
                 self.hint_for(Icon::Group, text, crate::player::WATCH_HINT_FOR, cx);
             } else {
                 self.toast(text, cx);

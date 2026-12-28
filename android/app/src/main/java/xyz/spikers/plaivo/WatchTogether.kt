@@ -6,7 +6,6 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -82,6 +81,10 @@ object Watch : WatchListener {
         get() = state?.connection.let { it == WatchConnection.CONNECTED || it == WatchConnection.RECONNECTING }
 
     private var started = 0
+
+    val appVisible
+        get() = started > 0
+
     private val leaveIdle = Runnable { core.watchLeave() }
 
     fun start() {
@@ -118,7 +121,11 @@ object Watch : WatchListener {
     }
 
     override fun notice(text: String) {
-        main.post { toast(text) }
+        main.post { Messages.toast(text) }
+    }
+
+    override fun interrupted(text: String) {
+        main.post { Messages.notice("Watch Together", text) }
     }
 
     override fun roomGone() {
@@ -135,12 +142,14 @@ object Watch : WatchListener {
 
     fun create() {
         roomCode = null
-        background.launch { runCatching { core.watchCreate() }.onFailure { main.post { toast(it.message) } } }
+        background.launch { runCatching { core.watchCreate() }.onFailure { main.post { Messages.toast(it.message) } } }
     }
 
     fun join(code: String, create: Boolean = false) {
         roomCode = code
-        background.launch { runCatching { core.watchJoin(code, create) }.onFailure { main.post { toast(it.message) } } }
+        background.launch {
+            runCatching { core.watchJoin(code, create) }.onFailure { main.post { Messages.toast(it.message) } }
+        }
     }
 
     fun share(server: String, key: String, autoplay: Boolean) {
@@ -151,13 +160,13 @@ object Watch : WatchListener {
                     if (create) core.watchCreate()
                     core.watchShare(server, key, autoplay)
                 }
-                .onFailure { main.post { toast(it.message) } }
+                .onFailure { main.post { Messages.toast(it.message) } }
         }
     }
 
     fun refuse(server: String, key: String): Boolean {
         val text = core.watchRefusal(roomItem = epochFor(server, key) != null) ?: return false
-        toast(text)
+        Messages.toast(text)
         return true
     }
 
@@ -212,13 +221,13 @@ object Watch : WatchListener {
             main.post {
                 if (resolving != target) return@post
                 if (found == null) {
-                    toast(core.watchUnavailable(s.epoch))
+                    Messages.toast(core.watchUnavailable(s.epoch))
                 } else {
                     val bound = Bound(s.epoch, found.server, found.key)
                     val delta = found.mismatchMs
                     if (delta != null) {
                         mismatch = Mismatch(bound, delta)
-                        toast("Your copy is a different cut. Choose in Watch Together.")
+                        Messages.toast("Your copy is a different cut. Choose in Watch Together.")
                     } else {
                         item = bound
                         open()
@@ -236,10 +245,6 @@ object Watch : WatchListener {
             item = m.bound
             open()
         }
-    }
-
-    private fun toast(text: String?) {
-        if (!text.isNullOrEmpty()) Toast.makeText(App.instance, text, Toast.LENGTH_LONG).show()
     }
 }
 
