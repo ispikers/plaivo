@@ -1469,9 +1469,14 @@ impl Plaivo {
                     .into_iter()
                     .map(|d| Choice {
                         selected: d.name == current,
+                        sub: match d.name.split_once('/') {
+                            Some(("coreaudio", _)) => "Core Audio",
+                            Some(("avfoundation", _)) => "AVFoundation",
+                            _ => "",
+                        }
+                        .into(),
                         id: d.name.into(),
                         label: d.description.into(),
-                        sub: "".into(),
                     })
                     .collect();
             }
