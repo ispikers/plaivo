@@ -219,8 +219,7 @@ class PlayerActivity : ComponentActivity() {
         exo =
             ExoPlayer.Builder(this, renderers, assMediaSources(this, ass))
                 .setAudioAttributes(AudioAttributes.DEFAULT, true)
-                // on a TV this also fires when HDMI renegotiates, which would pause the video
-                .setHandleAudioBecomingNoisy(touch)
+                .setHandleAudioBecomingNoisy(true)
                 .build()
         ass.init(exo)
         sessionPlayer = SessionPlayer(this)
