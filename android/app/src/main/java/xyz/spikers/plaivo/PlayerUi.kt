@@ -1176,6 +1176,8 @@ private fun PanelView(
                     if (sourceAudio != null) playing ?: 0 else audio.indexOfFirst { it.selected }.coerceAtLeast(0)
                 val audioList = rememberLazyListState(initialFirstVisibleItemIndex = audioAt)
                 val searched = from == Panel.SubtitleSearch
+                val searchAt = 2 + (transcode?.subtitleStreams?.size ?: text.size)
+                val subtitleList = rememberLazyListState(initialFirstVisibleItemIndex = if (searched) searchAt else 0)
                 Row(Modifier.heightIn(max = 380.dp)) {
                     LazyColumn(Modifier.weight(1f), state = audioList) {
                         item { ColumnTitle("Audio") }
@@ -1206,22 +1208,8 @@ private fun PanelView(
                             }
                         }
                     }
-                    LazyColumn(Modifier.weight(1f)) {
+                    LazyColumn(Modifier.weight(1f), state = subtitleList) {
                         item { ColumnTitle("Subtitles") }
-                        player.playback?.subtitleSearchLanguage?.let { language ->
-                            item {
-                                PanelRow(
-                                    Glyph.Search,
-                                    Panel.SubtitleSearch.title,
-                                    "",
-                                    chevron = true,
-                                    modifier = Modifier.initialFocus(initial, searched),
-                                ) {
-                                    player.subtitleSearch.search(language)
-                                    onOpen(Panel.SubtitleSearch)
-                                }
-                            }
-                        }
                         if (transcode != null) {
                             item {
                                 PanelRow(null, "Off", "", selected = showing == null) {
@@ -1240,6 +1228,20 @@ private fun PanelView(
                             itemsIndexed(text) { _, t ->
                                 PanelRow(null, t.label, t.detail, selected = t.selected && !textOff) {
                                     player.select(C.TRACK_TYPE_TEXT, t)
+                                }
+                            }
+                        }
+                        player.playback?.subtitleSearchLanguage?.let { language ->
+                            item {
+                                PanelRow(
+                                    Glyph.Search,
+                                    Panel.SubtitleSearch.title,
+                                    "",
+                                    chevron = true,
+                                    modifier = Modifier.initialFocus(initial, searched),
+                                ) {
+                                    player.subtitleSearch.search(language)
+                                    onOpen(Panel.SubtitleSearch)
                                 }
                             }
                         }
