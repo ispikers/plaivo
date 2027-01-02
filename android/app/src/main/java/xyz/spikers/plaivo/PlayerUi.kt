@@ -74,6 +74,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -426,11 +427,8 @@ fun PlayerScreen(player: PlayerActivity) {
                     this.player = exo
                 }
             },
-            update = {
-                it.resizeMode = player.scale.resize
-                it.keepScreenOn = !paused || room != null
-            },
-            modifier = Modifier.fillMaxSize(),
+            update = { it.resizeMode = player.scale.resize },
+            modifier = Modifier.fillMaxSize().then(if (!paused || room != null) Modifier.keepScreenOn() else Modifier),
         )
 
         if (touch)
