@@ -673,13 +673,7 @@ impl Plaivo {
                 Some(px((cw - 48.).min(1100.))),
                 None,
             )
-            .is_ok_and(|lines| {
-                lines
-                    .iter()
-                    .map(|l| l.wrap_boundaries().len() + 1)
-                    .sum::<usize>()
-                    > SUMMARY_LINES
-            });
+            .is_ok_and(|lines| lines.iter().map(|l| l.row_count()).sum::<usize>() > SUMMARY_LINES);
         let expanded = self.summary_expanded;
         let body = div()
             .px(px(24.))

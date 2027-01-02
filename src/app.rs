@@ -1115,14 +1115,12 @@ impl Plaivo {
         })
     }
 
-    pub fn trim_images(&mut self, full_player: bool, cx: &mut Context<Self>) {
-        for img in self.lru.set_budget(if full_player {
+    pub fn trim_images(&mut self, full_player: bool) {
+        self.lru.set_budget(if full_player {
             PLAYER_IMAGE_BUDGET
         } else {
             IMAGE_BUDGET
-        }) {
-            cx.drop_image(img, None);
-        }
+        });
     }
 
     pub fn confirm_reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1147,9 +1145,7 @@ impl Plaivo {
     }
 
     pub fn clear_image_cache(&mut self, cx: &mut Context<Self>) {
-        for img in self.lru.drain() {
-            cx.drop_image(img, None);
-        }
+        self.lru.clear();
         self.failed.clear();
         Self::detach(cx, store::clear_cache);
         self.toast("Image cache cleared", cx);
@@ -1163,9 +1159,7 @@ impl Plaivo {
                     .strip_suffix(LOCAL_IMAGE)
                     .map_or(key.clone(), str::to_owned);
                 self.arrivals.insert(key.clone(), Instant::now());
-                for old in self.lru.insert(key, img) {
-                    cx.drop_image(old, None);
-                }
+                self.lru.insert(key, img);
             }
             None => {
                 self.failed.insert(key);
@@ -1406,9 +1400,7 @@ impl Plaivo {
         self.hub_list = None;
         self.detail = None;
         self.home_ready = false;
-        for img in self.lru.drain() {
-            cx.drop_image(img, None);
-        }
+        self.lru.clear();
         self.servers_changed(cx);
         if self.page != Page::Auth {
             self.go_root(Nav::Home, cx);
@@ -1882,10 +1874,7 @@ impl Plaivo {
             Nav::Logs => {
                 self.page = Page::Logs;
                 self.log_selection = None;
-                self.logs_scroll.scroll_to_item(
-                    crate::logging::span().len().saturating_sub(1),
-                    gpui::ScrollStrategy::Top,
-                );
+                self.logs_scroll.scroll_to_bottom();
             }
             Nav::AddServer => {
                 self.page = Page::AddServer;

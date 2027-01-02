@@ -171,29 +171,25 @@ impl Lru {
         Some(e.0.clone())
     }
 
-    pub fn insert(&mut self, key: String, img: Arc<RenderImage>) -> Vec<Arc<RenderImage>> {
+    pub fn insert(&mut self, key: String, img: Arc<RenderImage>) {
         let size = img.size(0);
         let cost = size.width.0 as usize * size.height.0 as usize * 4;
         self.tick += 1;
-        let mut evicted = Vec::new();
         if let Some(old) = self.map.insert(key, (img, self.tick, cost)) {
             self.bytes -= old.2;
-            evicted.push(old.0);
         }
         self.bytes += cost;
-        evicted.extend(self.evict());
-        evicted
+        self.evict();
     }
 
-    pub fn set_budget(&mut self, budget: usize) -> Vec<Arc<RenderImage>> {
+    pub fn set_budget(&mut self, budget: usize) {
         self.budget = budget;
         self.frame = self.tick;
-        self.evict()
+        self.evict();
     }
 
     // Images drawn since the frame started stay even over budget, or on-screen art would be evicted and re-requested forever.
-    fn evict(&mut self) -> Vec<Arc<RenderImage>> {
-        let mut evicted = Vec::new();
+    fn evict(&mut self) {
         while self.bytes > self.budget {
             let Some(oldest) = self
                 .map
@@ -204,16 +200,14 @@ impl Lru {
             else {
                 break;
             };
-            let (img, _, cost) = self.map.remove(&oldest).unwrap();
+            let (_, _, cost) = self.map.remove(&oldest).unwrap();
             self.bytes -= cost;
-            evicted.push(img);
         }
-        evicted
     }
 
-    pub fn drain(&mut self) -> Vec<Arc<RenderImage>> {
+    pub fn clear(&mut self) {
         self.bytes = 0;
-        self.map.drain().map(|(_, v)| v.0).collect()
+        self.map.clear();
     }
 }
 
@@ -228,16 +222,17 @@ mod tests {
     #[test]
     fn lru_evicts_least_recently_used_within_budget() {
         let mut lru = Lru::new(10 * 10 * 4 * 2);
-        assert!(lru.insert("a".into(), img(10)).is_empty());
-        assert!(lru.insert("b".into(), img(10)).is_empty());
-        assert!(lru.get("a").is_some());
+        lru.insert("a".into(), img(10));
+        lru.insert("b".into(), img(10));
+        assert!(lru.get("a").is_some() && lru.contains("b"));
         lru.start_frame();
-        assert_eq!(lru.insert("c".into(), img(10)).len(), 1);
+        lru.insert("c".into(), img(10));
         assert!(lru.get("b").is_none());
         assert!(lru.get("a").is_some() && lru.get("c").is_some());
-        assert_eq!(lru.set_budget(10 * 10 * 4).len(), 1);
+        lru.set_budget(10 * 10 * 4);
         assert!(lru.get("c").is_some() && !lru.contains("a"));
-        assert!(lru.set_budget(10 * 10 * 4 * 2).is_empty());
+        lru.set_budget(10 * 10 * 4 * 2);
+        assert!(lru.contains("c"));
     }
 
     #[test]
@@ -246,10 +241,11 @@ mod tests {
         lru.insert("a".into(), img(10));
         lru.start_frame();
         assert!(lru.get("a").is_some());
-        assert!(lru.insert("b".into(), img(10)).is_empty());
+        lru.insert("b".into(), img(10));
+        assert!(lru.contains("a") && lru.contains("b"));
         lru.start_frame();
         assert!(lru.get("b").is_some());
-        assert_eq!(lru.insert("c".into(), img(10)).len(), 1);
+        lru.insert("c".into(), img(10));
         assert!(!lru.contains("a") && lru.contains("b"));
     }
 

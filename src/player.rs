@@ -1727,7 +1727,7 @@ impl Plaivo {
         host.set_region(None);
         host.set_visible(true);
         self.page = Page::Player;
-        self.trim_images(true, cx);
+        self.trim_images(true);
         self.sync_shader(cx);
         self.wake_controls(cx);
         self.player.report_task = Some(cx.spawn(async move |this, cx| {
@@ -1807,7 +1807,7 @@ impl Plaivo {
     }
 
     fn shrink_player(&mut self, cx: &mut Context<Self>) {
-        self.trim_images(false, cx);
+        self.trim_images(false);
         self.show_cursor();
         self.player.mini = true;
         self.player.panel = None;
@@ -1850,7 +1850,7 @@ impl Plaivo {
         }
         self.player.mini = false;
         self.page = Page::Player;
-        self.trim_images(true, cx);
+        self.trim_images(true);
         if let Some(host) = &self.player.host {
             host.set_region(None);
         }
@@ -2254,7 +2254,7 @@ impl Plaivo {
             self.player.time,
             self.player.duration
         );
-        self.trim_images(false, cx);
+        self.trim_images(false);
         self.show_cursor();
         let refreshing = self.report(PlayState::Stopped, cx);
         self.end_transcode(cx);

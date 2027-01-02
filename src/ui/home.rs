@@ -723,29 +723,28 @@ impl Plaivo {
                             .child(
                                 div()
                                     .flex()
-                                    .items_end()
+                                    .items_baseline()
                                     .gap(px(8.))
                                     .child(
                                         div().text_size(px(22.)).line_height(px(22.)).child(title),
                                     )
                                     .when(!source.is_empty(), |d| {
-                                        // 1px lifts the smaller font onto the title's baseline.
                                         d.child(
                                             div()
                                                 .text_size(px(15.))
                                                 .line_height(px(15.))
-                                                .mb(px(1.))
                                                 .text_color(theme::muted())
                                                 .child(source.clone()),
                                         )
                                     })
                                     .when(nav.is_some(), |d| {
                                         d.child(if source.is_empty() {
-                                            icon(Icon::ChevronRight, 22., theme::muted())
+                                            icon(Icon::ChevronRight, 22., theme::muted()).self_end()
                                         } else {
                                             // Sized to the label it follows; the glyph's own side padding stands in for the gap.
                                             icon(Icon::ChevronRight, 16., theme::muted())
                                                 .ml(px(-4.))
+                                                .self_end()
                                         })
                                     }),
                             )
