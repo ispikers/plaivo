@@ -426,6 +426,7 @@ pub struct Rating {
 #[serde(rename_all = "camelCase", default)]
 pub struct SubtitleResult {
     pub key: String,
+    pub source_key: String,
     pub codec: String,
     pub language_code: String,
     pub language: String,
@@ -560,6 +561,9 @@ pub struct Stream {
     pub forced: bool,
     pub selected: bool,
     pub extract_key: String,
+    pub source_key: String,
+    #[serde(deserialize_with = "flex_f64")]
+    pub score: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -650,6 +654,11 @@ impl Media {
 
     pub fn subtitle_streams(&self) -> impl Iterator<Item = &Stream> {
         self.streams_of(StreamKind::Subtitle)
+    }
+
+    pub fn downloaded_subtitle(&self, result: &SubtitleResult) -> Option<usize> {
+        self.subtitle_streams()
+            .position(|s| !s.source_key.is_empty() && s.source_key == result.source_key)
     }
 }
 
@@ -3796,6 +3805,24 @@ mod tests {
             ),
             ("OpenSubtitles", Some(3.0), "")
         );
+    }
+
+    #[test]
+    fn downloaded_subtitles_are_matched_to_their_search_result() {
+        let media: Media = serde_json::from_str(
+            r#"{"Part":[{"id":1,"Stream":[{"streamType":2},{"streamType":3,"codec":"mov_text"},{"streamType":3,"key":"/library/streams/163719","sourceKey":"/library/streams/5089554","score":"9177"}]}]}"#,
+        )
+        .unwrap();
+        let find = |json: &str| media.downloaded_subtitle(&serde_json::from_str(json).unwrap());
+        assert_eq!(
+            find(r#"{"key":"/library/streams/163750","sourceKey":"/library/streams/5089554"}"#),
+            Some(1)
+        );
+        assert_eq!(
+            find(r#"{"key":"/library/streams/163719","sourceKey":"/library/streams/10055512"}"#),
+            None
+        );
+        assert_eq!(find(r#"{"key":"/library/streams/163750"}"#), None);
     }
 
     #[test]

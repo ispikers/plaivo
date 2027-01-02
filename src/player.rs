@@ -284,7 +284,26 @@ impl StartTracks {
     }
 }
 
-type ExternalSubs = Vec<([String; 3], bool)>;
+type ExternalSubs = Vec<(String, plex::Stream)>;
+
+pub fn score_label(score: Option<f64>) -> String {
+    score.map_or_default(|s| format!("Score {s:.0}"))
+}
+
+fn external_label(score: Option<f64>) -> String {
+    match score {
+        Some(_) => format!("External ({})", score_label(score)),
+        None => "External".into(),
+    }
+}
+
+fn loaded_stream<'a>(
+    subs: &'a [(String, plex::Stream)],
+    track: &MpvTrack,
+) -> Option<&'a plex::Stream> {
+    let file = track.external_filename.as_deref()?;
+    subs.iter().find(|(url, _)| url == file).map(|(_, st)| st)
+}
 
 fn remote_tracks(
     srv: &Server,
@@ -334,14 +353,7 @@ fn remote_subs(srv: &Server, part: &plex::Part, transcoding: bool) -> ExternalSu
         .iter()
         .filter_map(|st| {
             let (key, _) = st.subtitle_file(transcoding)?;
-            Some((
-                [
-                    srv.media_url(key),
-                    st.display_title.clone(),
-                    st.language_code.clone(),
-                ],
-                st.forced,
-            ))
+            Some((srv.media_url(key), st.clone()))
         })
         .collect()
 }
@@ -678,16 +690,7 @@ impl Plaivo {
             Some(l) => (
                 l.subtitles
                     .iter()
-                    .map(|(file, st)| {
-                        (
-                            [
-                                file.to_string_lossy().into_owned(),
-                                st.display_title.clone(),
-                                st.language_code.clone(),
-                            ],
-                            st.forced,
-                        )
-                    })
+                    .map(|(file, st)| (file.to_string_lossy().into_owned(), st.clone()))
                     .collect(),
                 StartTracks::auto(),
             ),
@@ -2050,8 +2053,11 @@ impl Plaivo {
                 p.sub_batch += 1;
                 p.subs_pending = p.external_subs.len();
                 if let Some(mpv) = &p.mpv {
-                    for ([url, title, lang], _) in &p.external_subs {
-                        mpv.command_with_reply(&["sub-add", url, "auto", title, lang], p.sub_batch);
+                    for (url, st) in &p.external_subs {
+                        mpv.command_with_reply(
+                            &["sub-add", url, "auto", &st.display_title, &st.language_code],
+                            p.sub_batch,
+                        );
                     }
                 }
                 if p.local && p.subs_pending > 0 {
@@ -2152,7 +2158,9 @@ impl Plaivo {
                         String::new()
                     },
                     if t.external {
-                        "External".into()
+                        external_label(
+                            loaded_stream(&self.player.external_subs, t).and_then(|st| st.score),
+                        )
                     } else {
                         String::new()
                     },
@@ -2188,13 +2196,19 @@ impl Plaivo {
                 .enumerate()
                 .map(|(i, s)| Choice {
                     id: i.to_string().into(),
-                    label: s.track_label(i).into(),
-                    sub: if s.subtitle_file(true).is_none() {
-                        "Burned in"
+                    label: if s.score.is_some() {
+                        s.display_title.clone()
                     } else {
-                        ""
+                        s.track_label(i)
                     }
                     .into(),
+                    sub: if s.subtitle_file(true).is_none() {
+                        "Burned in".into()
+                    } else if s.score.is_some() {
+                        external_label(s.score).into()
+                    } else {
+                        "".into()
+                    },
                     selected: current == Some(i),
                 })
                 .collect()
@@ -2450,10 +2464,29 @@ impl Plaivo {
         self.player.ends.as_ref().map(|(_, t)| t.clone())
     }
 
-    pub fn add_external_subtitle(&mut self, url: String, title: String, lang: String) {
-        self.mpv(|m| m.command(&["sub-add", &url, "select", &title, &lang]));
+    pub fn add_external_subtitle(&mut self, url: String, st: plex::Stream) {
+        self.mpv(|m| {
+            m.command(&[
+                "sub-add",
+                &url,
+                "select",
+                &st.display_title,
+                &st.language_code,
+            ]);
+        });
         self.player.tracks_picked = true;
-        self.player.external_subs.push(([url, title, lang], false));
+        self.player.external_subs.push((url, st));
+    }
+
+    pub fn select_subtitle_stream(&mut self, subtitle: usize, cx: &mut Context<Self>) -> bool {
+        let id = if self.player.transcode.is_some() {
+            Some(subtitle.to_string())
+        } else {
+            self.sub_track_for(subtitle).map(|id| id.to_string())
+        };
+        let Some(id) = id else { return false };
+        self.select_track(TrackKind::Subtitle, &id, cx);
+        true
     }
 
     pub fn can_search_subtitles(&self) -> bool {
@@ -2470,10 +2503,7 @@ impl Plaivo {
     }
 
     fn track_info(&self, t: &MpvTrack) -> TrackInfo {
-        let forced_file =
-            self.player.external_subs.iter().any(|(s, forced)| {
-                *forced && t.external_filename.as_deref() == Some(s[0].as_str())
-            });
+        let forced_file = loaded_stream(&self.player.external_subs, t).is_some_and(|st| st.forced);
         TrackInfo {
             language: t.lang.clone().unwrap_or_default(),
             title: t.title.clone().unwrap_or_default(),

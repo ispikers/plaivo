@@ -270,6 +270,8 @@ impl Source {
                     forced: s.is_forced,
                     selected: s.is_default,
                     extract_key,
+                    source_key: String::new(),
+                    score: None,
                 })
             })
             .collect();

@@ -1,5 +1,5 @@
 use crate::app::{Plaivo, first, join};
-use crate::player::Panel;
+use crate::player::{Panel, score_label};
 use crate::plex::{Ctx, Source, Stream, SubtitleResult};
 use crate::ui::theme::{self, Icon};
 use crate::ui::widgets::{Typed, backdrop, floating, icon, scroll_handle, scrollbar, shadow};
@@ -83,6 +83,18 @@ impl Plaivo {
         cx.notify();
     }
 
+    fn use_subtitle(&mut self, result: SubtitleResult, cx: &mut Context<Self>) {
+        let Some(subtitle) = self.player.media.downloaded_subtitle(&result) else {
+            return self.download_subtitle(result, cx);
+        };
+        if self.select_subtitle_stream(subtitle, cx) {
+            self.player.panel = None;
+            cx.notify();
+        } else {
+            self.toast("Could not load this subtitle", cx);
+        }
+    }
+
     fn download_subtitle(&mut self, result: SubtitleResult, cx: &mut Context<Self>) {
         let Some(srv) = self.player.server.clone() else {
             return;
@@ -148,7 +160,7 @@ impl Plaivo {
                         if let Some(part) = this.player.media.part.first_mut() {
                             part.stream.push(st.clone());
                         }
-                        this.add_external_subtitle(url, st.display_title.clone(), st.language_code);
+                        this.add_external_subtitle(url, st);
                         if this.player.panel == Some(Panel::SubtitleSearch) {
                             this.player.panel = None;
                         }
@@ -299,7 +311,7 @@ impl Plaivo {
                         .is_some_and(|(item, res)| *item == self.player.key && *res == r.key);
                     let tags = [
                         r.provider_title.clone(),
-                        r.score.map_or_default(|s| format!("Score {s:.0}")),
+                        score_label(r.score),
                         if r.perfect_match {
                             "Perfect match".into()
                         } else {
@@ -353,11 +365,13 @@ impl Plaivo {
                                 .text_color(theme::muted())
                                 .child("Downloading…")
                                 .into_any_element()
+                        } else if self.player.media.downloaded_subtitle(r).is_some() {
+                            icon(Icon::DownloadDone, 20., theme::text()).into_any_element()
                         } else {
                             icon(Icon::Download, 20., theme::muted()).into_any_element()
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.download_subtitle(result.clone(), cx);
+                            this.use_subtitle(result.clone(), cx);
                         }))
                 }))
                 .child(scrollbar(&scroll))
