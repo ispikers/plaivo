@@ -93,8 +93,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        localNetworkBlocked = localNetworkDenied()
-        if (localNetworkBlocked) requestPermissions(arrayOf(Manifest.permission.ACCESS_LOCAL_NETWORK), 0)
+        if (localNetworkDenied()) {
+            localNetworkBlocked = true
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_LOCAL_NETWORK), 0)
+        }
         val touch = getSystemService(UiModeManager::class.java).currentModeType != Configuration.UI_MODE_TYPE_TELEVISION
         if (touch) enableEdgeToEdge()
         setContent {
