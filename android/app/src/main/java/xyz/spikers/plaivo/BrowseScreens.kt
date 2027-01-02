@@ -468,14 +468,13 @@ private class PagedCards(private val server: String, private val key: String, pr
     suspend fun load(visible: () -> IntRange) {
         var failed: Wanted? = null
         while (true) {
-            val wanted =
-                snapshotFlow {
-                        val generation = reloads
-                        val range = visible()
-                        missing(range)?.let { Wanted(generation, it, range) }
-                    }
-                    .filterNotNull()
-                    .first { it != failed }
+            val wanted = snapshotFlow {
+                val generation = reloads
+                val range = visible()
+                missing(range)?.let { Wanted(generation, it, range) }
+            }
+                .filterNotNull()
+                .first { it != failed }
             failed = if (fetch(wanted.page)) null else wanted
         }
     }

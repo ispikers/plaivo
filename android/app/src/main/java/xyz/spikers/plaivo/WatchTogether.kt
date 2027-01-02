@@ -157,9 +157,9 @@ object Watch : WatchListener {
         if (create) roomCode = null
         background.launch {
             runCatching {
-                    if (create) core.watchCreate()
-                    core.watchShare(server, key, positionMs, autoplay)
-                }
+                if (create) core.watchCreate()
+                core.watchShare(server, key, positionMs, autoplay)
+            }
                 .onFailure { main.post { Messages.toast(it.message) } }
         }
     }
@@ -338,7 +338,7 @@ fun WatchTogetherScreen() {
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("−1 s" to -1000L, "−0.1 s" to -100L, "+0.1 s" to 100L, "+1 s" to 1000L).forEach {
-                                (label, ms) ->
+                                [label, ms] ->
                                 ActionButton(label, { core.watchSetOffset(s.offsetMs + ms) })
                             }
                             s.mismatchMs?.let {

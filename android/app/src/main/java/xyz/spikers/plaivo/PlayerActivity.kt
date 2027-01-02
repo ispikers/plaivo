@@ -173,7 +173,7 @@ class PlayerActivity : ComponentActivity() {
     private var ended: Playback? = null
     private val audioCodecs by lazy {
         val dolby =
-            listOf("ac3" to MimeTypes.AUDIO_AC3, "eac3" to MimeTypes.AUDIO_E_AC3).filter { (_, mime) ->
+            listOf("ac3" to MimeTypes.AUDIO_AC3, "eac3" to MimeTypes.AUDIO_E_AC3).filter { [_, mime] ->
                 runCatching { MediaCodecUtil.getDecoderInfos(mime, false, false).isNotEmpty() }.getOrDefault(false)
             }
         (listOf("aac", "mp3") + dolby.map { it.first }).joinToString(",")
@@ -354,70 +354,67 @@ class PlayerActivity : ComponentActivity() {
         }
         if (current != null && switching) version = 0
         loading?.cancel()
-        loading =
-            lifecycleScope.launch {
-                val p =
-                    try {
-                        io { core.playback(server, key, forceTranscode, version.toUInt(), audioCodecs, tracks) }
-                    } catch (e: PlaivoException) {
-                        Watch.failed(server, key)
-                        if (advancing) upNextCancelled = true
-                        advancing = false
-                        Messages.toast(e.message)
-                        if (playback == null || forceTranscode) finish()
-                        return@launch
-                    }
-                val previous = playback
-                val same = previous?.server == p.server && previous.key == p.key
-                if (!same) fellBack = false
-                if (previous != null && (!same || previous.transcodeSession != null)) {
-                    val ending = end(previous, release = same)
-                    if (previous.transcodeSession != null) {
-                        exo.stop()
-                        ending.join()
-                    }
+        loading = lifecycleScope.launch {
+            val p =
+                try {
+                    io { core.playback(server, key, forceTranscode, version.toUInt(), audioCodecs, tracks) }
+                } catch (e: PlaivoException) {
+                    Watch.failed(server, key)
+                    if (advancing) upNextCancelled = true
+                    advancing = false
+                    Messages.toast(e.message)
+                    if (playback == null || forceTranscode) finish()
+                    return@launch
                 }
-                playback = p
-                reported = null
-                quality = p.qualityKbps.toInt()
-                if (!same) manualTracks = false
-                requestedTracks = tracks.takeIf { manualTracks }
-                tracksPending = true
-                if (!manualTracks) {
-                    val l = p.languages
-                    exo.trackSelectionParameters =
-                        exo.trackSelectionParameters
-                            .buildUpon()
-                            .clearOverrides()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                            .setPreferredAudioLanguage(l.audio.ifEmpty { null })
-                            .setPreferredTextLanguage(
-                                l.subtitles.ifEmpty { null }.takeIf { l.mode != SubtitleMode.OFF }
-                            )
-                            .build()
+            val previous = playback
+            val same = previous?.server == p.server && previous.key == p.key
+            if (!same) fellBack = false
+            if (previous != null && (!same || previous.transcodeSession != null)) {
+                val ending = end(previous, release = same)
+                if (previous.transcodeSession != null) {
+                    exo.stop()
+                    ending.join()
                 }
-                advancing = false
-                upNextCancelled = false
-                upNextAnchor = null
-                lastSeek = null
-                autoSkipped.clear()
-                firstFrame = false
-                val start = startAt ?: p.startMs.toLong()
-                exo.setMediaItem(mediaItem(p), start)
-                exo.prepare()
-                if (same || exo.playWhenReady) reportChange() else if (started()) exo.playWhenReady = true
-                Watch.loaded(p.server, p.key, p.durationMs.toLong())
-                if (!same) Watch.started(p.server, p.key, start, autoplay = previous != null)
-                val show = p.showKey
-                if (show == null) {
-                    queueShow = null
-                    queue = emptyList()
-                } else if (show != queueShow) {
-                    queue = io { runCatching { core.queue(p.server, show) } }.getOrDefault(emptyList())
-                    queueShow = show
-                }
-                sessionPlayer.queueChanged()
             }
+            playback = p
+            reported = null
+            quality = p.qualityKbps.toInt()
+            if (!same) manualTracks = false
+            requestedTracks = tracks.takeIf { manualTracks }
+            tracksPending = true
+            if (!manualTracks) {
+                val l = p.languages
+                exo.trackSelectionParameters =
+                    exo.trackSelectionParameters
+                        .buildUpon()
+                        .clearOverrides()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .setPreferredAudioLanguage(l.audio.ifEmpty { null })
+                        .setPreferredTextLanguage(l.subtitles.ifEmpty { null }.takeIf { l.mode != SubtitleMode.OFF })
+                        .build()
+            }
+            advancing = false
+            upNextCancelled = false
+            upNextAnchor = null
+            lastSeek = null
+            autoSkipped.clear()
+            firstFrame = false
+            val start = startAt ?: p.startMs.toLong()
+            exo.setMediaItem(mediaItem(p), start)
+            exo.prepare()
+            if (same || exo.playWhenReady) reportChange() else if (started()) exo.playWhenReady = true
+            Watch.loaded(p.server, p.key, p.durationMs.toLong())
+            if (!same) Watch.started(p.server, p.key, start, autoplay = previous != null)
+            val show = p.showKey
+            if (show == null) {
+                queueShow = null
+                queue = emptyList()
+            } else if (show != queueShow) {
+                queue = io { runCatching { core.queue(p.server, show) } }.getOrDefault(emptyList())
+                queueShow = show
+            }
+            sessionPlayer.queueChanged()
+        }
     }
 
     fun changeQuality(kbps: Int) {
@@ -583,10 +580,9 @@ class PlayerActivity : ComponentActivity() {
 
     fun autoSkip(positionMs: Long): String? {
         val markers = playback?.markers?.takeIf { !watching() } ?: return null
-        val i =
-            markers.indexOfFirst {
-                it.mode == SkipMode.AUTO && autoSkipDue(positionMs.toULong(), it.autoAtMs, it.endMs)
-            }
+        val i = markers.indexOfFirst {
+            it.mode == SkipMode.AUTO && autoSkipDue(positionMs.toULong(), it.autoAtMs, it.endMs)
+        }
         if (i < 0 || i in autoSkipped) return null
         autoSkipped.add(i)
         exo.seekTo(markers[i].endMs.toLong())
@@ -608,7 +604,7 @@ class PlayerActivity : ComponentActivity() {
     fun seekBy(ms: Long) {
         val duration = exo.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
         val from =
-            watchSeek?.takeIf { (_, at) -> SystemClock.elapsedRealtime() - at < WATCH_SEEK_MS }?.first
+            watchSeek?.takeIf { [_, at] -> SystemClock.elapsedRealtime() - at < WATCH_SEEK_MS }?.first
                 ?: exo.currentPosition
         jumpTo((from + ms).coerceIn(0, duration))
     }
@@ -892,15 +888,14 @@ class PlayerActivity : ComponentActivity() {
         if (p === ended) return
         val time = exo.currentPosition.coerceAtLeast(0).toULong()
         reported = state
-        lastReport =
-            lifecycleScope.launch {
-                val terminated =
-                    withContext(reports) { core.report(p.server, p.key, state, time, p.durationMs, p.transcodeSession) }
-                        ?: return@launch
-                if (playback !== p || ended === p) return@launch
-                Messages.notice("Playback stopped", terminated)
-                finish()
-            }
+        lastReport = lifecycleScope.launch {
+            val terminated =
+                withContext(reports) { core.report(p.server, p.key, state, time, p.durationMs, p.transcodeSession) }
+                    ?: return@launch
+            if (playback !== p || ended === p) return@launch
+            Messages.notice("Playback stopped", terminated)
+            finish()
+        }
     }
 
     private fun mediaItem(p: Playback): MediaItem {
@@ -929,7 +924,13 @@ class PlayerActivity : ComponentActivity() {
         private const val EXTRA_FROM_START = "fromStart"
         private const val EXTRA_VERSION = "version"
 
-        fun intent(context: Context, server: String, key: String, fromStart: Boolean = false, version: Int = 0) =
+        fun intent(
+            context: Context,
+            server: String,
+            key: String,
+            fromStart: Boolean = false,
+            version: Int = 0,
+        ): Intent =
             Intent(context, PlayerActivity::class.java)
                 .putExtra(EXTRA_SERVER, server)
                 .putExtra(EXTRA_KEY, key)

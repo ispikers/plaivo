@@ -1,7 +1,6 @@
 package xyz.spikers.plaivo
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -257,7 +256,7 @@ fun CardMenu(
                                         },
                                     )
                                 } else {
-                                    downloadScopes(card.kind).forEach { (label, s) ->
+                                    downloadScopes(card.kind).forEach { [label, s] ->
                                         key(s) {
                                             SettingsRow(
                                                 Glyph.Download,
@@ -383,7 +382,7 @@ private fun Modifier.scrollbar(scroll: ScrollState) = drawWithContent {
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MenuFrame(
     title: String,

@@ -68,10 +68,10 @@ object DownloadQueue : DownloadListener {
             core.startDownloads(root.absolutePath, this@DownloadQueue)
             for (unit in signal) {
                 runCatching {
-                        val list = core.downloads()
-                        entries.value = list
-                        DownloadService.sync(app, list)
-                    }
+                    val list = core.downloads()
+                    entries.value = list
+                    DownloadService.sync(app, list)
+                }
                     .onFailure { Log.e("Plaivo", "download snapshot failed", it) }
             }
         }
@@ -145,8 +145,9 @@ fun DownloadsScreen(play: (server: String, key: String) -> Unit) {
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val running =
-                            queue.any { it.state == DownloadState.QUEUED || it.state == DownloadState.DOWNLOADING }
+                        val running = queue.any {
+                            it.state == DownloadState.QUEUED || it.state == DownloadState.DOWNLOADING
+                        }
                         val stopped = queue.any { it.state == DownloadState.PAUSED || it.state == DownloadState.FAILED }
                         ActionButton(
                             "Pause all",

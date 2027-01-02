@@ -36,7 +36,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.runtime.Composable
@@ -215,7 +214,7 @@ fun PlayerScreen(player: PlayerActivity) {
             player.playback
                 ?.markers
                 ?.withIndex()
-                ?.firstNotNullOfOrNull { (i, m) ->
+                ?.firstNotNullOfOrNull { [i, m] ->
                     val pending = player.autoPending(i, m)
                     Triple(i, m, pending).takeIf { m.shown(position, pending) }
                 }
@@ -225,12 +224,12 @@ fun PlayerScreen(player: PlayerActivity) {
     val skip = skipState.value?.second
     val skipPending = skipState.value?.third == true
     val skipNow: () -> Unit = {
-        skipState.value?.let { (i, m, _) ->
+        skipState.value?.let { [i, m, _] ->
             player.cancelAutoSkip(i)
             player.seekTo(m.endMs.toLong())
         }
     }
-    val skipCancel: () -> Unit = { skipState.value?.let { (i, _, _) -> player.cancelAutoSkip(i) } }
+    val skipCancel: () -> Unit = { skipState.value?.let { [i, _, _] -> player.cancelAutoSkip(i) } }
     val skipIn by remember {
         derivedStateOf {
             skipState.value
@@ -744,7 +743,7 @@ fun PlayerScreen(player: PlayerActivity) {
                 Text("${abs(cue) / 1000}s", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = white)
             }
 
-        (if (held) Glyph.FastForward to speedLabel(HOLD_SPEED.toDouble()) else hint)?.let { (glyph, label) ->
+        (if (held) Glyph.FastForward to speedLabel(HOLD_SPEED.toDouble()) else hint)?.let { [glyph, label] ->
             Row(
                 Modifier.align(Alignment.TopCenter)
                     .padding(top = 32.dp)
@@ -928,7 +927,6 @@ private fun Timeline(
     }
 }
 
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Scrubber(
     played: () -> Float,
@@ -1154,7 +1152,7 @@ private fun PanelView(
                         .then(if (touch) Modifier.verticalScroll(rememberScrollState()) else Modifier),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    rows.forEach { (k, v) ->
+                    rows.forEach { [k, v] ->
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(k, fontSize = 13.sp, color = Palette.muted, modifier = Modifier.width(84.dp))
                             Text(v, fontSize = 13.sp, color = Palette.text)
@@ -1483,7 +1481,9 @@ private fun QueueRow(card: MediaCard, playing: Boolean, modifier: Modifier, onCl
 }
 
 private fun fmtTime(s: Long): String {
-    val (h, m, sec) = Triple(s / 3600, s % 3600 / 60, s % 60)
+    val h = s / 3600
+    val m = s % 3600 / 60
+    val sec = s % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
 }
 

@@ -113,11 +113,11 @@ class DownloadService : Service() {
                 service == null ->
                     if (!blocked)
                         runCatching {
-                                ContextCompat.startForegroundService(
-                                    context,
-                                    Intent(context, DownloadService::class.java),
-                                )
-                            }
+                            ContextCompat.startForegroundService(
+                                context,
+                                Intent(context, DownloadService::class.java),
+                            )
+                        }
                             .onFailure {
                                 blocked = true
                                 android.util.Log.w(

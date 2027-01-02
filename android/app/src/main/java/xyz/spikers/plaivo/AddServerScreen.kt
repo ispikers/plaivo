@@ -113,19 +113,18 @@ fun AddServerScreen(onBack: (() -> Unit)?, takeFocus: Boolean, onAdded: (name: S
         error = null
         code = null
         busy = true
-        job =
-            scope.launch {
-                try {
-                    block()
-                } catch (e: PlaivoException) {
-                    if (mine == attempt) {
-                        error = e.message
-                        code = null
-                    }
-                } finally {
-                    if (mine == attempt) busy = false
+        job = scope.launch {
+            try {
+                block()
+            } catch (e: PlaivoException) {
+                if (mine == attempt) {
+                    error = e.message
+                    code = null
                 }
+            } finally {
+                if (mine == attempt) busy = false
             }
+        }
     }
     suspend fun add(server: JellyfinProbe, call: () -> Boolean): Boolean {
         var saved = false

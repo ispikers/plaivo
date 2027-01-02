@@ -220,10 +220,10 @@ fun DetailScreen(
         if (!stepper) return@LaunchedEffect
         val show = d.showKey
         io {
-                runCatching { core.episodeSteps(d.server, show, true) }
-                    .recoverCatching { core.episodeSteps(d.server, show, false) }
-                    .getOrNull()
-            }
+            runCatching { core.episodeSteps(d.server, show, true) }
+                .recoverCatching { core.episodeSteps(d.server, show, false) }
+                .getOrNull()
+        }
             ?.let { found -> stepMap = found.associateBy { it.key } }
     }
     val target = stepMap[key]

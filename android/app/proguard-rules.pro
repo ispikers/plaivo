@@ -1,4 +1,4 @@
--keep class com.sun.jna.** { *; }
+-keep class com.sun.jna.* { *; }
 -dontwarn java.awt.**
 -dontwarn com.sun.jna.**
 # JNA reflects on UniFFI's Structures (fields by @FieldOrder name, constructors) and Callback methods

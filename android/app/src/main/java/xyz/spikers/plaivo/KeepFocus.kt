@@ -71,7 +71,7 @@ private class FocusKeeper(private val keys: State<List<String>>, private val las
 
     suspend fun settle(keys: List<String>, fallback: FocusRequester?) {
         requesters.keys.retainAll(keys.toSet())
-        val (_, index) = focused?.takeIf { it.first !in keys } ?: return
+        val [_, index] = focused?.takeIf { it.first !in keys } ?: return
         focused = null
         val next = keys.getOrNull(index.coerceAtMost(keys.lastIndex))
         // a card that is new in this list is only composed when the list is laid out

@@ -370,28 +370,27 @@ private fun Shell(
     var refreshing by remember { mutableIntStateOf(0) }
     val discovery = remember { Mutex() }
     var offline by remember { mutableStateOf<List<ServerInfo>>(emptyList()) }
-    suspend fun discover() =
-        discovery.withLock {
-            settingsApplied()
-            val found = io { runCatching { core.refreshServers() } }
-            settings = core.settings()
-            found
-                .onSuccess {
-                    if (servers != it) changes++
-                    servers = it
-                    discoveredAt = SystemClock.elapsedRealtime()
-                }
-                .onFailure {
-                    if (
-                        it is PlaivoException.PlexSignInExpired &&
-                            (refreshing > 0 || discoveryError !is PlaivoException.PlexSignInExpired)
-                    )
-                        askSignIn = true
-                }
-            discoveryError = found.exceptionOrNull()
-            offline = core.offlineServers()
-            serversLoaded = true
-        }
+    suspend fun discover() = discovery.withLock {
+        settingsApplied()
+        val found = io { runCatching { core.refreshServers() } }
+        settings = core.settings()
+        found
+            .onSuccess {
+                if (servers != it) changes++
+                servers = it
+                discoveredAt = SystemClock.elapsedRealtime()
+            }
+            .onFailure {
+                if (
+                    it is PlaivoException.PlexSignInExpired &&
+                        (refreshing > 0 || discoveryError !is PlaivoException.PlexSignInExpired)
+                )
+                    askSignIn = true
+            }
+        discoveryError = found.exceptionOrNull()
+        offline = core.offlineServers()
+        serversLoaded = true
+    }
     LaunchedEffect(refresh) {
         if (libraries.isEmpty()) libraries = io { core.libraries(true) }
         if (serversLoaded && SystemClock.elapsedRealtime() - discoveredAt < REDISCOVER_MS) return@LaunchedEffect

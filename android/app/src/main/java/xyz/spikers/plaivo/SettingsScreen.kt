@@ -225,8 +225,9 @@ private fun densityLabel(density: UInt) = DENSITIES[density.toInt().coerceIn(1, 
 private val SkipMode.label
     get() = skipModeLabel(this)
 
-private fun ruleTargets(ids: List<String>, libraries: List<Section>) =
-    ids.joinToString { id -> libraries.firstOrNull { it.id == id }?.title ?: "Missing library" }
+private fun ruleTargets(ids: List<String>, libraries: List<Section>) = ids.joinToString { id ->
+    libraries.firstOrNull { it.id == id }?.title ?: "Missing library"
+}
 
 private fun ruleDetail(r: LanguageRule) =
     listOfNotNull(
@@ -254,20 +255,19 @@ private fun LibraryPicker(
     selected: List<String>,
     focus: (Boolean) -> Modifier,
     onChange: (List<String>) -> Unit,
-) =
-    libraries.forEachIndexed { i, l ->
-        val on = l.id in selected
-        SettingsRow(
-            null,
-            l.title,
-            l.serverName,
-            focus(i == 0),
-            on,
-            { onChange(if (on) selected - l.id else selected + l.id) },
-        ) {
-            if (on) GlyphIcon(Glyph.Check, 20.dp, Palette.text)
-        }
+) = libraries.forEachIndexed { i, l ->
+    val on = l.id in selected
+    SettingsRow(
+        null,
+        l.title,
+        l.serverName,
+        focus(i == 0),
+        on,
+        { onChange(if (on) selected - l.id else selected + l.id) },
+    ) {
+        if (on) GlyphIcon(Glyph.Check, 20.dp, Palette.text)
     }
+}
 
 @Composable
 private fun Radio(on: Boolean) {
@@ -283,7 +283,8 @@ private fun Radio(on: Boolean) {
 private fun ThemeSwatch(theme: CoreTheme) {
     val shape = RoundedCornerShape(9.dp)
     Canvas(Modifier.size(36.dp).clip(shape).border(1.dp, Palette.outline, shape)) {
-        val (w, h) = size.width to size.height
+        val w = size.width
+        val h = size.height
         fun paint(c: Colors) {
             drawRect(c.bg)
             drawRoundRect(c.surface, Offset(0.16f * w, 0.44f * h), Size(0.68f * w, 0.40f * h), CornerRadius(0.08f * w))
@@ -336,7 +337,7 @@ private fun Any?.strings() = (this as Array<*>).map { it as String }
 private val LanguageDraftSaver =
     Saver<Pair<Int?, LanguageRule>?, ArrayList<Any?>>(
         save = { d ->
-            d?.let { (i, r) ->
+            d?.let { [i, r] ->
                 arrayListOf(
                     i,
                     r.libraries.toTypedArray(),
@@ -353,7 +354,7 @@ private val LanguageDraftSaver =
 
 private val PlaybackDraftSaver =
     Saver<Pair<Int?, PlaybackRule>?, ArrayList<Any?>>(
-        save = { d -> d?.let { (i, r) -> arrayListOf(i, r.libraries.toTypedArray(), r.shader, r.quality?.toLong()) } },
+        save = { d -> d?.let { [i, r] -> arrayListOf(i, r.libraries.toTypedArray(), r.shader, r.quality?.toLong()) } },
         restore = { (it[0] as Int?) to PlaybackRule(it[1].strings(), it[2] as String?, (it[3] as Long?)?.toUInt()) },
     )
 
@@ -452,11 +453,10 @@ fun SettingsScreen(
     var trackerTick by remember { mutableIntStateOf(0) }
     val trackers = remember(trackerTick) { Service.entries.associateWith { core.trackerStatus(it) } }
     val traktProgress = remember(trackerTick) { core.traktProgress() }
-    fun editTrackers(write: () -> Unit) =
-        scope.launch {
-            io(write)
-            trackerTick++
-        }
+    fun editTrackers(write: () -> Unit) = scope.launch {
+        io(write)
+        trackerTick++
+    }
     var connecting by rememberSaveable { mutableStateOf<Service?>(null) }
     connecting?.let {
         TrackerSignInScreen(it) {
@@ -583,7 +583,7 @@ fun SettingsScreen(
             }
         Picker.RuleQuality ->
             ChoiceModal("Quality", close) { focus ->
-                playbackDraft?.let { (index, r) ->
+                playbackDraft?.let { [index, r] ->
                     (listOf(null, 0u) + qualities.map { it.kbps }).forEach { kbps ->
                         PickRow(qualityName(kbps), "", r.quality == kbps, focus) {
                             playbackDraft = index to r.copy(quality = kbps)
@@ -594,17 +594,15 @@ fun SettingsScreen(
             }
         null -> {}
     }
-    fun syncLanguages() =
-        scope.launch {
-            val before = settings.languages
-            val p =
-                accountWrites.withLock { io { runCatching { core.accountLanguages() }.getOrNull() } } ?: return@launch
-            onEdit {
-                if (it.languages == before)
-                    it.copy(audioLanguage = p.audio, subtitleLanguage = p.subtitles, subtitleMode = p.mode)
-                else it
-            }
+    fun syncLanguages() = scope.launch {
+        val before = settings.languages
+        val p = accountWrites.withLock { io { runCatching { core.accountLanguages() }.getOrNull() } } ?: return@launch
+        onEdit {
+            if (it.languages == before)
+                it.copy(audioLanguage = p.audio, subtitleLanguage = p.subtitles, subtitleMode = p.mode)
+            else it
         }
+    }
     fun editLanguages(change: (LanguagePrefs) -> LanguagePrefs) {
         val p = change(settings.languages)
         onEdit { it.copy(audioLanguage = p.audio, subtitleLanguage = p.subtitles, subtitleMode = p.mode) }
@@ -615,12 +613,11 @@ fun SettingsScreen(
         }
     }
     fun toggleLanguage(code: String, subtitles: Boolean) {
-        draft =
-            draft?.let { (index, r) ->
-                val order = if (subtitles) r.subtitles else r.audio
-                val next = if (code in order) order - code else order + code
-                index to if (subtitles) r.copy(subtitles = next) else r.copy(audio = next)
-            }
+        draft = draft?.let { [index, r] ->
+            val order = if (subtitles) r.subtitles else r.audio
+            val next = if (code in order) order - code else order + code
+            index to if (subtitles) r.copy(subtitles = next) else r.copy(audio = next)
+        }
     }
     fun pickLanguage(code: String, subtitles: Boolean) = editLanguages {
         if (subtitles) it.copy(subtitles = code) else it.copy(audio = code)
@@ -804,8 +801,9 @@ fun SettingsScreen(
                                                 if (hidden) "Hidden" else "Shown",
                                                 Modifier.weight(1f),
                                                 onClick = {
-                                                    val collapses =
-                                                        siblings.all { it == lib.id || it in settings.hiddenLibraries }
+                                                    val collapses = siblings.all {
+                                                        it == lib.id || it in settings.hiddenLibraries
+                                                    }
                                                     if (!touch && !hidden && collapses) serverFocus.requestFocus()
                                                     onEdit { hideLibrary(it, lib.server, siblings, lib.id, !hidden) }
                                                 },
@@ -1031,7 +1029,7 @@ fun SettingsScreen(
                 }
             Category.PlaybackOverride ->
                 Page(title, page) {
-                    playbackDraft?.let { (index, r) ->
+                    playbackDraft?.let { [index, r] ->
                         val targeted = r.libraries.isNotEmpty()
                         SettingsRow(
                             null,
@@ -1079,7 +1077,7 @@ fun SettingsScreen(
                 }
             Category.PlaybackOverrideLibraries ->
                 Page(title, page) {
-                    playbackDraft?.let { (index, r) ->
+                    playbackDraft?.let { [index, r] ->
                         LibraryPicker(libraries, r.libraries, { Modifier.takeFocus(it) }) {
                             playbackDraft = index to r.copy(libraries = it)
                         }
@@ -1194,7 +1192,7 @@ fun SettingsScreen(
                 }
             Category.Override ->
                 Page(title, page) {
-                    draft?.let { (index, r) ->
+                    draft?.let { [index, r] ->
                         val targeted = r.libraries.isNotEmpty()
                         SettingsRow(
                             null,
@@ -1269,7 +1267,7 @@ fun SettingsScreen(
                 }
             Category.OverrideLibraries ->
                 Page(title, page) {
-                    draft?.let { (index, r) ->
+                    draft?.let { [index, r] ->
                         LibraryPicker(libraries, r.libraries, { Modifier.takeFocus(it) }) {
                             draft = index to r.copy(libraries = it)
                         }
@@ -1277,7 +1275,7 @@ fun SettingsScreen(
                 }
             Category.OverrideAudio,
             Category.OverrideSubtitles ->
-                draft?.let { (_, r) ->
+                draft?.let { [_, r] ->
                     val subtitles = category == Category.OverrideSubtitles
                     val order = if (subtitles) r.subtitles else r.audio
                     LazyPage(title, page, rememberLazyListState()) {

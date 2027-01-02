@@ -15,7 +15,7 @@ import uniffi.plaivo_ffi.PlaivoException
 import uniffi.plaivo_ffi.Settings
 
 class App : Application() {
-    val core by lazy { Plaivo(filesDir.absolutePath, cacheDir.resolve("core").absolutePath) }
+    val core: Plaivo by lazy { Plaivo(filesDir.absolutePath, cacheDir.resolve("core").absolutePath) }
 
     override fun onCreate() {
         super.onCreate()
