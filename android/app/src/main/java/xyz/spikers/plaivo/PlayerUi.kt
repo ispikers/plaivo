@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -131,7 +132,11 @@ private enum class Panel(val title: String, val parent: Panel? = null) {
     Sleep("Sleep Timer", Settings),
     Info("File Info", Settings),
     Tracks("Audio & subtitles"),
-    Queue("Queue"),
+    SubtitleSearch("Search subtitles", Tracks),
+    SubtitleLanguage("Language", SubtitleSearch),
+    Queue("Queue");
+
+    fun isWithin(other: Panel): Boolean = this == other || parent?.isWithin(other) == true
 }
 
 private enum class Target {
@@ -258,6 +263,11 @@ fun PlayerScreen(player: PlayerActivity) {
         from = panel
         panel = next
     }
+    fun closePanel() {
+        showPanel(null)
+        target = Target.Play
+    }
+    LaunchedEffect(p) { if (panel?.isWithin(Panel.SubtitleSearch) == true) closePanel() }
     LaunchedEffect(sleepWarning) {
         if (sleepWarning && (panel != null || controls)) {
             showPanel(null)
@@ -410,6 +420,7 @@ fun PlayerScreen(player: PlayerActivity) {
                     useController = false
                     isFocusable = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    setKeepContentOnPlayerReset(true)
                     subtitleView?.let { styleSubtitles(it, player.prefs) }
                     assSurface = addAssSurface(player.ass)
                     this.player = exo
@@ -615,14 +626,10 @@ fun PlayerScreen(player: PlayerActivity) {
                         }
                         Control(Glyph.Stop, "Stop") { player.finish() }
                         EndsAt({ ends }, duration > 0, Modifier.weight(1f).padding(start = 12.dp))
-                        Control(
-                            Glyph.Tune,
-                            Panel.Settings.title,
-                            selected = panel?.let { it == Panel.Settings || it.parent == Panel.Settings } == true,
-                        ) {
+                        Control(Glyph.Tune, Panel.Settings.title, selected = panel?.isWithin(Panel.Settings) == true) {
                             showPanel(if (panel == Panel.Settings) null else Panel.Settings)
                         }
-                        Control(Glyph.Subtitles, Panel.Tracks.title, selected = panel == Panel.Tracks) {
+                        Control(Glyph.Subtitles, Panel.Tracks.title, selected = panel?.isWithin(Panel.Tracks) == true) {
                             showPanel(if (panel == Panel.Tracks) null else Panel.Tracks)
                         }
                         if (episodic)
@@ -641,18 +648,7 @@ fun PlayerScreen(player: PlayerActivity) {
                             .padding(horizontal = cutout)
                             .padding(end = 40.dp, bottom = 128.dp, top = if (touch) 24.dp else 0.dp)
                     ) {
-                        key(shown) {
-                            PanelView(
-                                shown,
-                                from,
-                                player,
-                                onOpen = ::showPanel,
-                                onClose = {
-                                    showPanel(null)
-                                    target = Target.Play
-                                },
-                            )
-                        }
+                        key(shown) { PanelView(shown, from, player, onOpen = ::showPanel, onClose = ::closePanel) }
                     }
                 }
             }
@@ -1034,7 +1030,8 @@ private fun PanelView(
     val initial = remember { InitialFocus() }
     val width =
         when (panel) {
-            Panel.Tracks -> 600.dp
+            Panel.Tracks,
+            Panel.SubtitleSearch -> 600.dp
             Panel.Queue -> 440.dp
             else -> 360.dp
         }
@@ -1178,6 +1175,7 @@ private fun PanelView(
                 val audioAt =
                     if (sourceAudio != null) playing ?: 0 else audio.indexOfFirst { it.selected }.coerceAtLeast(0)
                 val audioList = rememberLazyListState(initialFirstVisibleItemIndex = audioAt)
+                val searched = from == Panel.SubtitleSearch
                 Row(Modifier.heightIn(max = 380.dp)) {
                     LazyColumn(Modifier.weight(1f), state = audioList) {
                         item { ColumnTitle("Audio") }
@@ -1188,28 +1186,20 @@ private fun PanelView(
                                     s.label,
                                     "",
                                     selected = i == playing,
-                                    modifier = Modifier.initialFocus(initial, i == audioAt),
+                                    modifier = Modifier.initialFocus(initial, !searched && i == audioAt),
                                 ) {
                                     player.selectSourceAudio(i)
                                 }
                             }
                         } else {
-                            if (audio.isEmpty())
-                                item {
-                                    Text(
-                                        "No audio tracks",
-                                        fontSize = 13.sp,
-                                        color = Palette.muted,
-                                        modifier = Modifier.padding(horizontal = 18.dp),
-                                    )
-                                }
+                            if (audio.isEmpty()) item { PanelNote("No audio tracks") }
                             itemsIndexed(audio) { i, t ->
                                 PanelRow(
                                     null,
                                     t.label,
                                     t.detail,
                                     selected = t.selected,
-                                    modifier = Modifier.initialFocus(initial, i == audioAt),
+                                    modifier = Modifier.initialFocus(initial, !searched && i == audioAt),
                                 ) {
                                     player.select(C.TRACK_TYPE_AUDIO, t)
                                 }
@@ -1218,6 +1208,20 @@ private fun PanelView(
                     }
                     LazyColumn(Modifier.weight(1f)) {
                         item { ColumnTitle("Subtitles") }
+                        player.playback?.subtitleSearchLanguage?.let { language ->
+                            item {
+                                PanelRow(
+                                    Glyph.Search,
+                                    Panel.SubtitleSearch.title,
+                                    "",
+                                    chevron = true,
+                                    modifier = Modifier.initialFocus(initial, searched),
+                                ) {
+                                    player.subtitleSearch.search(language)
+                                    onOpen(Panel.SubtitleSearch)
+                                }
+                            }
+                        }
                         if (transcode != null) {
                             item {
                                 PanelRow(null, "Off", "", selected = showing == null) {
@@ -1225,7 +1229,7 @@ private fun PanelView(
                                 }
                             }
                             itemsIndexed(transcode.subtitleStreams) { i, s ->
-                                PanelRow(null, s.label, if (s.burns) "Burned in" else "", selected = i == showing) {
+                                PanelRow(null, s.label, s.detail, selected = i == showing) {
                                     player.selectSourceSubtitle(i)
                                 }
                             }
@@ -1238,6 +1242,66 @@ private fun PanelView(
                                     player.select(C.TRACK_TYPE_TEXT, t)
                                 }
                             }
+                        }
+                    }
+                }
+            }
+            Panel.SubtitleSearch -> {
+                val search = player.subtitleSearch
+                LazyColumn(Modifier.height(400.dp)) {
+                    item {
+                        PanelRow(
+                            null,
+                            Panel.SubtitleLanguage.title,
+                            search.languages.firstOrNull { it.code == search.language }?.name.orEmpty(),
+                            chevron = true,
+                            modifier = Modifier.initialFocus(initial, true),
+                        ) {
+                            onOpen(Panel.SubtitleLanguage)
+                        }
+                    }
+                    when (val results = search.results) {
+                        SubtitleResults.Searching -> item { PanelNote("Searching…") }
+                        is SubtitleResults.Failed -> item { PanelNote("Search failed: ${results.message}") }
+                        is SubtitleResults.Found -> {
+                            if (results.subtitles.isEmpty()) item { PanelNote("No subtitles found for this language.") }
+                            items(results.subtitles) { s ->
+                                PanelRow(
+                                    null,
+                                    s.label,
+                                    s.detail,
+                                    trailing = {
+                                        when {
+                                            search.isDownloading(s.result) ->
+                                                Text("Downloading…", fontSize = 12.sp, color = Palette.muted)
+                                            search.isDownloaded(s.result) ->
+                                                GlyphIcon(Glyph.DownloadDone, 20.dp, Palette.text)
+                                            else -> GlyphIcon(Glyph.Download, 20.dp, Palette.muted)
+                                        }
+                                    },
+                                ) {
+                                    search.pick(s.result, onShown = onClose)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Panel.SubtitleLanguage -> {
+                val search = player.subtitleSearch
+                val current = search.languages.indexOfFirst { it.code == search.language }.coerceAtLeast(0)
+                val list = rememberLazyListState(initialFirstVisibleItemIndex = current)
+                LazyColumn(Modifier.heightIn(max = 420.dp), state = list) {
+                    itemsIndexed(search.languages, key = { _, l -> l.code }) { i, l ->
+                        PanelRow(
+                            null,
+                            l.name,
+                            "",
+                            selected = i == current,
+                            modifier = Modifier.initialFocus(initial, i == current),
+                        ) {
+                            search.search(l.code)
+                            onOpen(Panel.SubtitleSearch)
                         }
                     }
                 }
@@ -1292,6 +1356,16 @@ private fun ColumnTitle(text: String) {
 }
 
 @Composable
+private fun PanelNote(text: String) {
+    Text(
+        text,
+        fontSize = 13.sp,
+        color = Palette.muted,
+        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
 private fun PanelRow(
     glyph: Glyph?,
     label: String,
@@ -1299,6 +1373,7 @@ private fun PanelRow(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     chevron: Boolean = false,
+    trailing: @Composable () -> Unit = {},
     onClick: () -> Unit,
 ) {
     val touch = LocalTouch.current
@@ -1335,6 +1410,7 @@ private fun PanelRow(
             if (chevron && detail.isNotEmpty()) Text(detail, fontSize = 13.sp, color = Palette.muted)
             if (chevron) GlyphIcon(Glyph.ChevronRight, 18.dp, Palette.muted)
             if (selected) GlyphIcon(Glyph.Check, 20.dp, Palette.text)
+            trailing()
         }
     }
 }

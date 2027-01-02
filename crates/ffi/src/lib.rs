@@ -2,7 +2,8 @@ use plaivo_core::downloads::{Downloads, State};
 use plaivo_core::menu::{self, Action, FileInfoLine};
 use plaivo_core::plex::{
     self, Client, Ctx, DISCOVER_ID, Hub, Item, ItemKind, LibraryHub, MarkerKind, Picks, PlexUser,
-    QUALITIES, SORTS, Server, Sort, Source, WATCHLIST_SORT, resolve_playable,
+    QUALITIES, SORTS, Server, Sort, Source, SubtitleResult, WATCHLIST_SORT, external_label,
+    resolve_playable,
 };
 use plaivo_core::prefs::{self, LANGUAGES, LanguagePrefs, LanguageRule, SubtitleMode, TrackInfo};
 use plaivo_core::settings::{
@@ -660,6 +661,30 @@ pub struct Subtitle {
     pub language: String,
     pub forced: bool,
     pub stream: u32,
+    pub detail: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct SubtitleResult {
+    pub key: String,
+    pub source_key: String,
+    pub codec: String,
+    pub language_code: String,
+    pub language: String,
+    pub provider_title: String,
+    pub display_title: String,
+    pub title: String,
+    pub hearing_impaired: bool,
+    pub perfect_match: bool,
+    pub forced: bool,
+    pub score: Option<f64>,
+}
+
+#[derive(uniffi::Record)]
+pub struct FoundSubtitle {
+    pub result: SubtitleResult,
+    pub label: String,
+    pub detail: String,
 }
 
 #[derive(uniffi::Record)]
@@ -671,6 +696,8 @@ pub struct SourceAudio {
 #[derive(uniffi::Record)]
 pub struct SourceSubtitle {
     pub label: String,
+    pub detail: String,
+    pub source_key: Option<String>,
     pub track: TrackInfo,
     pub embedded: bool,
     pub burns: bool,
@@ -737,6 +764,7 @@ pub struct Playback {
     pub subtitle_streams: Vec<SourceSubtitle>,
     pub burned_subtitle: Option<u32>,
     pub subtitle_pick: Option<u32>,
+    pub subtitle_search_language: Option<String>,
     pub languages: LanguagePrefs,
     pub language_rule: Option<LanguageRule>,
     pub track_choices: TrackChoices,
@@ -1951,6 +1979,11 @@ impl Plaivo {
                     language: st.language_code.clone(),
                     forced: st.forced,
                     stream: i as u32,
+                    detail: if st.is_external_subtitle() {
+                        external_label(st.score)
+                    } else {
+                        String::new()
+                    },
                 })
             })
             .collect();
@@ -1958,7 +1991,9 @@ impl Plaivo {
             .subtitle_streams()
             .enumerate()
             .map(|(i, st)| SourceSubtitle {
-                label: st.track_label(i),
+                label: st.subtitle_label(i),
+                detail: st.transcode_subtitle_detail(),
+                source_key: (!st.source_key.is_empty()).then(|| st.source_key.clone()),
                 track: st.into(),
                 embedded: st.key.is_empty(),
                 burns: st.subtitle_file(true).is_none(),
@@ -1983,6 +2018,9 @@ impl Plaivo {
             burned_subtitle: as_u32(transcode.as_ref().and_then(|t| t.burn)),
             subtitle_pick: as_u32(picks.subtitle),
             subtitle_streams,
+            subtitle_search_language: srv
+                .can_search_subtitles()
+                .then(|| prefs::subtitle_search_language(&languages.subtitles).to_owned()),
             ..self.playback_for(
                 &srv.id,
                 &it,
@@ -1997,6 +2035,44 @@ impl Plaivo {
                 quality_kbps,
             )
         })
+    }
+
+    pub fn search_subtitles(
+        &self,
+        server_id: String,
+        key: String,
+        language: String,
+    ) -> R<Vec<FoundSubtitle>> {
+        let found = self
+            .server(&server_id)?
+            .search_subtitles(&self.client, &key, &language)?;
+        Ok(found
+            .into_iter()
+            .map(|result| FoundSubtitle {
+                label: result.label().to_owned(),
+                detail: result.detail(),
+                result,
+            })
+            .collect())
+    }
+
+    pub fn download_subtitle(
+        &self,
+        server_id: String,
+        key: String,
+        version: u32,
+        result: SubtitleResult,
+        language: String,
+    ) -> R<Option<u32>> {
+        let srv = self.server(&server_id)?;
+        let it = srv.metadata(&Ctx::new(self.client.clone(), Source::Live), &key)?;
+        let media = it
+            .media
+            .get(version as usize)
+            .or(it.media.first())
+            .ok_or("This item has no playable media")?;
+        let added = srv.download_subtitle(&self.client, &key, media, &result, &language)?;
+        Ok(added.map(|(i, _)| i as u32))
     }
 
     pub fn remember_audio(&self, server_id: String, show_key: String, track: TrackInfo) {
@@ -2455,6 +2531,16 @@ pub fn languages() -> Vec<Language> {
 }
 
 #[uniffi::export]
+pub fn subtitle_search_languages() -> Vec<Language> {
+    prefs::subtitle_search_languages()
+        .map(|(name, code)| Language {
+            code: code.into(),
+            name: name.into(),
+        })
+        .collect()
+}
+
+#[uniffi::export]
 pub fn language_name(code: String) -> String {
     prefs::language_name(&code)
 }
@@ -2751,6 +2837,7 @@ impl Plaivo {
                 language: st.language_code.clone(),
                 forced: st.forced,
                 stream: i as u32,
+                detail: external_label(st.score),
             })
             .collect();
         let languages = lock(&self.settings).languages();
@@ -2859,6 +2946,7 @@ impl Plaivo {
             subtitle_streams: Vec::new(),
             burned_subtitle: None,
             subtitle_pick: None,
+            subtitle_search_language: None,
             languages,
             language_rule,
             track_choices,

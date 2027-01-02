@@ -141,6 +141,16 @@ pub fn language_label(code: &str) -> Option<&'static str> {
     language(code).map(|(name, _)| *name)
 }
 
+pub fn subtitle_search_languages() -> impl Iterator<Item = (&'static str, &'static str)> {
+    LANGUAGES
+        .iter()
+        .filter_map(|(name, c)| Some((*name, c.iter().copied().find(|c| c.len() == 2)?)))
+}
+
+pub fn subtitle_search_language(preferred: &str) -> &'static str {
+    two_letter(preferred).unwrap_or("en")
+}
+
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct LanguagePrefs {
     pub audio: String,
@@ -679,6 +689,13 @@ mod tests {
             ),
             (Some(1), Some(1))
         );
+    }
+
+    #[test]
+    fn subtitle_searches_start_in_the_preferred_language_or_english() {
+        assert_eq!(subtitle_search_language("fre"), "fr");
+        assert_eq!(subtitle_search_language(""), "en");
+        assert!(subtitle_search_languages().any(|l| l == ("French", "fr")));
     }
 
     #[test]

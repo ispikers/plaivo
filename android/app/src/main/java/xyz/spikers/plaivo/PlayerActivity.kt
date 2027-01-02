@@ -152,6 +152,7 @@ class PlayerActivity : ComponentActivity() {
     val speeds by lazy { playbackSpeeds().map { it.toFloat() } }
     val prefs: Settings = core.settings()
     val ass = assHandler(prefs)
+    val subtitleSearch = SubtitleSearch(this)
     var upNextCancelled by mutableStateOf(false)
         private set
 
@@ -177,7 +178,9 @@ class PlayerActivity : ComponentActivity() {
             }
         (listOf("aac", "mp3") + dolby.map { it.first }).joinToString(",")
     }
-    private var version = 0
+    var version = 0
+        private set
+
     private var manualTracks = false
     private var tracksPending = false
     private var requestedTracks: TrackRequest? = null
@@ -400,7 +403,7 @@ class PlayerActivity : ComponentActivity() {
                 firstFrame = false
                 exo.setMediaItem(mediaItem(p), startAt ?: p.startMs.toLong())
                 exo.prepare()
-                if (exo.playWhenReady) reportChange() else if (started()) exo.playWhenReady = true
+                if (same || exo.playWhenReady) reportChange() else if (started()) exo.playWhenReady = true
                 Watch.loaded(p.server, p.key, p.durationMs.toLong())
                 if (!same) Watch.started(p.server, p.key, autoplay = previous != null)
                 val show = p.showKey
@@ -425,6 +428,15 @@ class PlayerActivity : ComponentActivity() {
     private fun reload(tracks: TrackRequest?) {
         val p = playback ?: return
         play(p.server, p.key, exo.currentPosition.coerceAtLeast(0), forceTranscode = fellBack, tracks = tracks)
+    }
+
+    suspend fun addSubtitle(server: String, key: String, stream: UInt): Boolean {
+        while (loading?.isActive == true) loading?.join()
+        val p = playback?.takeIf { it.server == server && it.key == key } ?: return false
+        manualTracks = true
+        reload(currentTracks().copy(subtitle = stream))
+        loading?.join()
+        return playback !== p
     }
 
     fun selectSourceAudio(i: Int) {
@@ -704,6 +716,7 @@ class PlayerActivity : ComponentActivity() {
                                     ),
                                     if (type == C.TRACK_TYPE_AUDIO) channels(f.channelCount) else null,
                                     "Forced".takeIf { f.selectionFlags and C.SELECTION_FLAG_FORCED != 0 },
+                                    playback?.subtitles?.firstOrNull { isSubtitleTag(f.id, it.stream.toInt()) }?.detail,
                                 )
                                 .filter { it.isNotEmpty() }
                                 .joinToString(" · ")
@@ -891,16 +904,7 @@ class PlayerActivity : ComponentActivity() {
     private fun mediaItem(p: Playback): MediaItem {
         val subtitles =
             p.subtitles.mapNotNull { s ->
-                val mime =
-                    when (s.codec.lowercase()) {
-                        "srt",
-                        "subrip" -> MimeTypes.APPLICATION_SUBRIP
-                        "ass",
-                        "ssa" -> MimeTypes.TEXT_SSA
-                        "vtt",
-                        "webvtt" -> MimeTypes.TEXT_VTT
-                        else -> return@mapNotNull null
-                    }
+                val mime = subtitleMime(s.codec) ?: return@mapNotNull null
                 MediaItem.SubtitleConfiguration.Builder(s.url.toUri())
                     .setId("$SUBTITLE_TAG${s.stream}")
                     .setMimeType(mime)
@@ -931,6 +935,17 @@ class PlayerActivity : ComponentActivity() {
                 .putExtra(EXTRA_VERSION, version)
     }
 }
+
+fun subtitleMime(codec: String): String? =
+    when (codec.lowercase()) {
+        "srt",
+        "subrip" -> MimeTypes.APPLICATION_SUBRIP
+        "ass",
+        "ssa" -> MimeTypes.TEXT_SSA
+        "vtt",
+        "webvtt" -> MimeTypes.TEXT_VTT
+        else -> null
+    }
 
 private fun join(vararg parts: String) = parts.filter { it.isNotEmpty() }.joinToString(" · ")
 

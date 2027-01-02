@@ -286,17 +286,6 @@ impl StartTracks {
 
 type ExternalSubs = Vec<(String, plex::Stream)>;
 
-pub fn score_label(score: Option<f64>) -> String {
-    score.map_or_default(|s| format!("Score {s:.0}"))
-}
-
-fn external_label(score: Option<f64>) -> String {
-    match score {
-        Some(_) => format!("External ({})", score_label(score)),
-        None => "External".into(),
-    }
-}
-
 fn loaded_stream<'a>(
     subs: &'a [(String, plex::Stream)],
     track: &MpvTrack,
@@ -2158,7 +2147,7 @@ impl Plaivo {
                         String::new()
                     },
                     if t.external {
-                        external_label(
+                        plex::external_label(
                             loaded_stream(&self.player.external_subs, t).and_then(|st| st.score),
                         )
                     } else {
@@ -2196,19 +2185,8 @@ impl Plaivo {
                 .enumerate()
                 .map(|(i, s)| Choice {
                     id: i.to_string().into(),
-                    label: if s.score.is_some() {
-                        s.display_title.clone()
-                    } else {
-                        s.track_label(i)
-                    }
-                    .into(),
-                    sub: if s.subtitle_file(true).is_none() {
-                        "Burned in".into()
-                    } else if s.score.is_some() {
-                        external_label(s.score).into()
-                    } else {
-                        "".into()
-                    },
+                    label: s.subtitle_label(i).into(),
+                    sub: s.transcode_subtitle_detail().into(),
                     selected: current == Some(i),
                 })
                 .collect()

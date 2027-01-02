@@ -1,28 +1,12 @@
-use crate::app::{Plaivo, first, join};
-use crate::player::{Panel, score_label};
-use crate::plex::{Ctx, Source, Stream, SubtitleResult};
+use crate::app::Plaivo;
+use crate::player::Panel;
+use crate::plex::SubtitleResult;
 use crate::ui::theme::{self, Icon};
 use crate::ui::widgets::{Typed, backdrop, floating, icon, scroll_handle, scrollbar, shadow};
 use gpui::{Context, FontWeight, Keystroke, SharedString, Window, div, prelude::*, px};
-use plaivo_core::prefs::{LANGUAGES, language_label, two_letter};
-use std::time::Duration;
-
-const POLL: Duration = Duration::from_millis(1500);
-const POLL_TRIES: usize = 10;
-
-fn subtitle_keys(streams: &[Stream]) -> Vec<String> {
-    streams
-        .iter()
-        .filter(|s| s.is_external_subtitle())
-        .map(|s| s.key.clone())
-        .collect()
-}
-
-fn search_languages() -> impl Iterator<Item = (&'static str, &'static str)> {
-    LANGUAGES
-        .iter()
-        .filter_map(|(name, c)| Some((*name, c.iter().copied().find(|c| c.len() == 2)?)))
-}
+use plaivo_core::prefs::{
+    language_label, subtitle_search_language, subtitle_search_languages as search_languages,
+};
 
 impl Plaivo {
     pub fn language_picker_open(&self) -> bool {
@@ -52,9 +36,7 @@ impl Plaivo {
     }
 
     pub fn open_subtitle_search(&mut self, cx: &mut Context<Self>) {
-        let language = two_letter(self.preferred_subtitle_language())
-            .unwrap_or("en")
-            .to_owned();
+        let language = subtitle_search_language(self.preferred_subtitle_language()).to_owned();
         self.open_panel(Panel::SubtitleSearch, cx);
         self.search_subtitles(language, cx);
     }
@@ -115,38 +97,11 @@ impl Plaivo {
             self.player.key.clone(),
             self.player.sub_search.language.clone(),
         );
-        let (part, before) = self
-            .player
-            .media
-            .part
-            .first()
-            .map_or_default(|p| (p.id, subtitle_keys(&p.stream)));
+        let media = self.player.media.clone();
         let watching = key.clone();
         Self::bg(
             cx,
-            move || -> Result<Option<Stream>, String> {
-                srv.download_subtitle(&c, &key, &result, &language)?;
-                let ctx = Ctx::new(c.clone(), Source::Live);
-                for _ in 0..POLL_TRIES {
-                    std::thread::sleep(POLL);
-                    let Ok(it) = srv.metadata(&ctx, &key) else {
-                        continue;
-                    };
-                    let streams = it
-                        .media
-                        .into_iter()
-                        .flat_map(|m| m.part)
-                        .filter(|p| p.id == part)
-                        .flat_map(|p| p.stream);
-                    if let Some(new) = streams
-                        .filter(plaivo_core::plex::Stream::is_external_subtitle)
-                        .find(|s| !before.contains(&s.key))
-                    {
-                        return Ok(Some(new));
-                    }
-                }
-                Ok(None)
-            },
+            move || srv.download_subtitle(&c, &key, &media, &result, &language),
             move |this, r, cx| {
                 if this.player.sub_search.downloading.as_ref() == Some(&job) {
                     this.player.sub_search.downloading = None;
@@ -155,7 +110,7 @@ impl Plaivo {
                     return;
                 }
                 match r {
-                    Ok(Some(st)) => {
+                    Ok(Some((_, st))) => {
                         let url = this.player.server.as_ref().map_or_default(|s| s.media_url(&st.key));
                         if let Some(part) = this.player.media.part.first_mut() {
                             part.stream.push(st.clone());
@@ -309,25 +264,6 @@ impl Plaivo {
                     let busy = downloading
                         .as_ref()
                         .is_some_and(|(item, res)| *item == self.player.key && *res == r.key);
-                    let tags = [
-                        r.provider_title.clone(),
-                        score_label(r.score),
-                        if r.perfect_match {
-                            "Perfect match".into()
-                        } else {
-                            String::new()
-                        },
-                        if r.hearing_impaired {
-                            "SDH".into()
-                        } else {
-                            String::new()
-                        },
-                        if r.forced {
-                            "Forced".into()
-                        } else {
-                            String::new()
-                        },
-                    ];
                     let result = r.clone();
                     div()
                         .id(("sub-result", i))
@@ -346,17 +282,18 @@ impl Plaivo {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .child(div().text_size(px(14.)).truncate().child(
-                                    SharedString::from(
-                                        first(&[&r.title, &r.display_title]).to_owned(),
-                                    ),
-                                ))
+                                .child(
+                                    div()
+                                        .text_size(px(14.))
+                                        .truncate()
+                                        .child(SharedString::from(r.label().to_owned())),
+                                )
                                 .child(
                                     div()
                                         .text_size(px(12.))
                                         .text_color(theme::muted())
                                         .truncate()
-                                        .child(join(&tags)),
+                                        .child(r.detail()),
                                 ),
                         )
                         .child(if busy {

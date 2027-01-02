@@ -19,6 +19,8 @@ const PLEX_TV: &str = "https://plex.tv/api/v2";
 pub const DISCOVER_ID: &str = "discover";
 const LIST_TRIM: &str = "&excludeElements=Media,Role,Director,Writer,Producer,Genre,Country";
 const DISCOVER_URI: &str = "https://discover.provider.plex.tv";
+const SUBTITLE_POLL: Duration = Duration::from_millis(1500);
+const SUBTITLE_POLL_TRIES: usize = 10;
 
 #[derive(Clone)]
 pub struct Client {
@@ -443,6 +445,34 @@ pub struct SubtitleResult {
     pub score: Option<f64>,
 }
 
+impl SubtitleResult {
+    pub fn label(&self) -> &str {
+        first(&[&self.title, &self.display_title])
+    }
+
+    pub fn detail(&self) -> String {
+        let tag = |on: bool, label: &str| if on { label.to_owned() } else { String::new() };
+        join(&[
+            self.provider_title.clone(),
+            self.score.map_or_default(score_label),
+            tag(self.perfect_match, "Perfect match"),
+            tag(self.hearing_impaired, "SDH"),
+            tag(self.forced, "Forced"),
+        ])
+    }
+}
+
+fn score_label(score: f64) -> String {
+    format!("Score {score:.0}")
+}
+
+pub fn external_label(score: Option<f64>) -> String {
+    score.map_or_else(
+        || "External".into(),
+        |s| format!("External ({})", score_label(s)),
+    )
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct SubtitleResults {
@@ -614,6 +644,24 @@ impl Stream {
         }
     }
 
+    pub fn subtitle_label(&self, position: usize) -> String {
+        if self.score.is_some() {
+            self.display_title.clone()
+        } else {
+            self.track_label(position)
+        }
+    }
+
+    pub fn transcode_subtitle_detail(&self) -> String {
+        if self.subtitle_file(true).is_none() {
+            "Burned in".into()
+        } else if self.score.is_some() {
+            external_label(self.score)
+        } else {
+            String::new()
+        }
+    }
+
     pub fn subtitle_file(&self, transcoding: bool) -> Option<(&str, &str)> {
         match self.stream_type {
             StreamKind::Subtitle if !self.key.is_empty() => Some((&self.key, &self.codec)),
@@ -637,6 +685,16 @@ pub struct Transcode {
     pub session: String,
     pub audio: Option<usize>,
     pub burn: Option<usize>,
+}
+
+impl Part {
+    fn subtitle_missing_from(&self, known: &[&str]) -> Option<(usize, &Stream)> {
+        self.stream
+            .iter()
+            .filter(|s| s.stream_type == StreamKind::Subtitle)
+            .enumerate()
+            .find(|(_, s)| s.is_external_subtitle() && !known.contains(&s.key.as_str()))
+    }
 }
 
 impl Media {
@@ -2338,6 +2396,9 @@ impl Server {
         );
         let env: Envelope<SubtitleResults> = c.get_json(&url, Some(&self.token))?;
         let mut results = env.media_container.stream;
+        for r in results.iter_mut().filter(|r| r.codec.is_empty()) {
+            r.codec = "srt".into();
+        }
         results.sort_by(|a, b| {
             b.perfect_match
                 .cmp(&a.perfect_match)
@@ -2350,12 +2411,40 @@ impl Server {
         &self,
         c: &Client,
         key: &str,
-        s: &SubtitleResult,
+        media: &Media,
+        result: &SubtitleResult,
         language: &str,
-    ) -> R<()> {
+    ) -> R<Option<(usize, Stream)>> {
+        let known: Vec<&str> = media
+            .subtitle_streams()
+            .filter(|s| s.is_external_subtitle())
+            .map(|s| s.key.as_str())
+            .collect();
+        let part = media.part.first().and_then(|p| p.id);
+        self.request_subtitle(c, key, result, language)?;
+        let ctx = Ctx::new(c.clone(), Source::Live);
+        for _ in 0..SUBTITLE_POLL_TRIES {
+            std::thread::sleep(SUBTITLE_POLL);
+            let Ok(it) = self.metadata(&ctx, key) else {
+                continue;
+            };
+            let added = it
+                .media
+                .iter()
+                .flat_map(|m| &m.part)
+                .filter(|p| p.id == part)
+                .find_map(|p| p.subtitle_missing_from(&known));
+            if let Some((i, stream)) = added {
+                return Ok(Some((i, stream.clone())));
+            }
+        }
+        Ok(None)
+    }
+
+    fn request_subtitle(&self, c: &Client, key: &str, s: &SubtitleResult, language: &str) -> R<()> {
         let params = [
             ("key", s.key.as_str()),
-            ("codec", first(&[&s.codec, "srt"])),
+            ("codec", s.codec.as_str()),
             ("language", first(&[&s.language_code, language])),
             (
                 "hearingImpaired",
@@ -3823,6 +3912,61 @@ mod tests {
             None
         );
         assert_eq!(find(r#"{"key":"/library/streams/163750"}"#), None);
+    }
+
+    #[test]
+    fn a_new_subtitle_is_found_by_its_position_among_the_subtitles() {
+        let part: Part = serde_json::from_str(
+            r#"{"id":1,"Stream":[{"streamType":2},{"streamType":3,"codec":"pgs"},{"streamType":3,"key":"/library/streams/1"},{"streamType":3,"key":"/library/streams/2"}]}"#,
+        )
+        .unwrap();
+        let found = |known: &[&str]| {
+            part.subtitle_missing_from(known)
+                .map(|(i, s)| (i, s.key.as_str()))
+        };
+        assert_eq!(
+            found(&["/library/streams/1"]),
+            Some((2, "/library/streams/2"))
+        );
+        assert_eq!(found(&["/library/streams/1", "/library/streams/2"]), None);
+    }
+
+    #[test]
+    fn subtitle_labels_show_the_score_and_tags() {
+        let result = SubtitleResult {
+            display_title: "English (SRT)".into(),
+            provider_title: "OpenSubtitles".into(),
+            score: Some(91.6),
+            perfect_match: true,
+            hearing_impaired: true,
+            ..Default::default()
+        };
+        assert_eq!(result.label(), "English (SRT)");
+        assert_eq!(
+            result.detail(),
+            "OpenSubtitles · Score 92 · Perfect match · SDH"
+        );
+        assert_eq!(external_label(Some(91.6)), "External (Score 92)");
+        assert_eq!(external_label(None), "External");
+    }
+
+    #[test]
+    fn transcoded_subtitles_say_how_they_are_shown() {
+        let burned = Stream {
+            stream_type: StreamKind::Subtitle,
+            ..Default::default()
+        };
+        let plain = Stream {
+            key: "/library/streams/1".into(),
+            ..burned.clone()
+        };
+        let scored = Stream {
+            score: Some(50.),
+            ..plain.clone()
+        };
+        assert_eq!(burned.transcode_subtitle_detail(), "Burned in");
+        assert_eq!(plain.transcode_subtitle_detail(), "");
+        assert_eq!(scored.transcode_subtitle_detail(), "External (Score 50)");
     }
 
     #[test]
