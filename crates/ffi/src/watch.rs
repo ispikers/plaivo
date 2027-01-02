@@ -209,7 +209,13 @@ impl Plaivo {
         })
     }
 
-    pub fn watch_share(&self, server_id: String, key: String, autoplay: bool) -> R<()> {
+    pub fn watch_share(
+        &self,
+        server_id: String,
+        key: String,
+        position_ms: Option<i64>,
+        autoplay: bool,
+    ) -> R<()> {
         if server_id == DISCOVER_ID {
             return Err("Only titles in your libraries can be watched together".into());
         }
@@ -224,7 +230,8 @@ impl Plaivo {
             .flatten();
         let media = describe(&srv.id, &it, show.as_ref())
             .map_err(|e| format!("This can't be shared ({e})"))?;
-        if !self.with_watch(|w| w.set_media(media, 0, autoplay)) {
+        let position_ms = position_ms.unwrap_or_else(|| it.resume_ms().unwrap_or(0) as i64);
+        if !self.with_watch(|w| w.set_media(media, position_ms, autoplay)) {
             return Err("Join a room first".into());
         }
         Ok(())

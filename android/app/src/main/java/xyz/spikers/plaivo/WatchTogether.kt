@@ -152,13 +152,13 @@ object Watch : WatchListener {
         }
     }
 
-    fun share(server: String, key: String, autoplay: Boolean) {
+    fun share(server: String, key: String, autoplay: Boolean, positionMs: Long? = null) {
         val create = !inRoom && state?.connection != WatchConnection.CONNECTING
         if (create) roomCode = null
         background.launch {
             runCatching {
                     if (create) core.watchCreate()
-                    core.watchShare(server, key, autoplay)
+                    core.watchShare(server, key, positionMs, autoplay)
                 }
                 .onFailure { main.post { Messages.toast(it.message) } }
         }
@@ -170,8 +170,8 @@ object Watch : WatchListener {
         return true
     }
 
-    fun started(server: String, key: String, autoplay: Boolean) {
-        if (inRoom && epochFor(server, key) == null) share(server, key, autoplay)
+    fun started(server: String, key: String, positionMs: Long, autoplay: Boolean) {
+        if (inRoom && epochFor(server, key) == null) share(server, key, autoplay, positionMs)
     }
 
     fun epochFor(server: String, key: String): Long? = item?.takeIf { it.server == server && it.key == key }?.epoch

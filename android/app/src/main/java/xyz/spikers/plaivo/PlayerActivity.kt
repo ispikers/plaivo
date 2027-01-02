@@ -401,11 +401,12 @@ class PlayerActivity : ComponentActivity() {
                 lastSeek = null
                 autoSkipped.clear()
                 firstFrame = false
-                exo.setMediaItem(mediaItem(p), startAt ?: p.startMs.toLong())
+                val start = startAt ?: p.startMs.toLong()
+                exo.setMediaItem(mediaItem(p), start)
                 exo.prepare()
                 if (same || exo.playWhenReady) reportChange() else if (started()) exo.playWhenReady = true
                 Watch.loaded(p.server, p.key, p.durationMs.toLong())
-                if (!same) Watch.started(p.server, p.key, autoplay = previous != null)
+                if (!same) Watch.started(p.server, p.key, start, autoplay = previous != null)
                 val show = p.showKey
                 if (show == null) {
                     queueShow = null
