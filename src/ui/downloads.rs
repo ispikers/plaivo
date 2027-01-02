@@ -286,6 +286,7 @@ impl Plaivo {
             directories: true,
             multiple: false,
             prompt: Some("Use this folder".into()),
+            starting_directory: None,
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await

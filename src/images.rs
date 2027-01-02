@@ -102,13 +102,11 @@ fn load(
     } else if !local {
         store::touch(&file);
     }
-    let mut rgba = if local { fit(img, *size) } else { img }.into_rgba8();
-    for px in rgba.as_chunks_mut::<4>().0 {
-        px.swap(0, 2);
-    }
-    Some(Arc::new(RenderImage::new(smallvec::smallvec![
-        image::Frame::new(rgba)
-    ])))
+    let img = if local { fit(img, *size) } else { img };
+    RenderImage::from_rgba(img.into_rgba8())
+        .inspect_err(|e| log::warn!("image {key}: {e}"))
+        .ok()
+        .map(Arc::new)
 }
 
 pub fn spawn_workers(
@@ -224,9 +222,7 @@ mod tests {
     use super::*;
 
     fn img(w: u32) -> Arc<RenderImage> {
-        Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(
-            image::RgbaImage::new(w, 10)
-        )]))
+        Arc::new(RenderImage::from_rgba(image::RgbaImage::new(w, 10)).unwrap())
     }
 
     #[test]

@@ -2,7 +2,7 @@
 use crate::ui::input;
 use gpui::actions;
 #[cfg(target_os = "macos")]
-use gpui::{App, Menu, MenuItem, OsAction, SystemMenuType};
+use gpui::{App, Menu, MenuItem, MenuRole, OsAction};
 
 actions!(
     plaivo,
@@ -31,7 +31,7 @@ pub fn install(cx: &mut App) {
         Menu::new("Plaivo").items([
             MenuItem::action("Settings…", OpenSettings),
             MenuItem::separator(),
-            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::submenu(Menu::new("Services").role(MenuRole::Services)),
             MenuItem::separator(),
             MenuItem::action("Hide Plaivo", Hide),
             MenuItem::action("Hide Others", HideOthers),
@@ -46,7 +46,7 @@ pub fn install(cx: &mut App) {
             MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
         ]),
         Menu::new("View").items([MenuItem::action("Toggle Full Screen", ToggleFullScreen)]),
-        Menu::new("Window").items([
+        Menu::new("Window").role(MenuRole::Window).items([
             MenuItem::action("Minimize", Minimize),
             MenuItem::action("Zoom", Zoom),
         ]),
